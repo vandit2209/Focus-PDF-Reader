@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 test.use({ viewport: { width: 1440, height: 1200 } });
 async function open(page) {
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   await page.locator('#fileInput').setInputFiles('dist/sample.pdf');
   await expect(page.locator('#fileInfo')).toContainText('saved locally');
   await expect(page.locator('.pdf-page[data-loaded=true]')).toHaveCount(3);
@@ -22,7 +22,7 @@ test('paper has a curved surface, can be held at several phases and settles with
   const { x, y, width } = await begin(page);
   await expect(page.locator('.turn-sheet')).toHaveAttribute('data-renderer', 'webgl');
   for (const p of [.16, .35, .55, .78]) {
-    await page.mouse.move(x - width * 2 * p, y - 35 * p, { steps: 5 });
+    await page.mouse.move(x - width * p, y - 35 * p, { steps: 5 });
     const sheet = page.locator('.turn-sheet');
     const progress = Number(await sheet.getAttribute('data-progress'));
     expect(progress).toBeCloseTo(p, 1);
@@ -123,7 +123,7 @@ test('mixed-width reverse content meets the resting page without a horizontal ju
     p.drawText(`PAGE ${i}`, { x: 40, y: 700, font, size: 24 });
     if (i === 3) p.drawRectangle({ x: 40, y: 640, width: 90, height: 35, color: rgb(1, 0, 0) });
   }
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   await page.locator('#fileInput').setInputFiles({ name: 'mixed-width.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) });
   await expect(page.locator('#fileInfo')).toContainText('saved locally');
   await page.locator('#bookLayout').selectOption('spread');
@@ -168,13 +168,13 @@ test('mixed-width reverse content meets the resting page without a horizontal ju
 test('holding the page body lifts a curl, stays at the dragged position, cancels and can be repeated', async ({ page }) => {
   await open(page);
   let leaf = await page.locator('.visible-page.right-page').boundingBox();
-  let x = leaf.x + leaf.width * .7, y = leaf.y + leaf.height * .65;
+  let x = leaf.x + leaf.width * .7, y = leaf.y + Math.min(leaf.height * .65, 400);
   await page.mouse.move(x, y);
   await page.mouse.down();
   const sheet = page.locator('.turn-sheet');
   await expect(sheet).toHaveCount(1);
   expect(Number(await sheet.getAttribute('data-progress'))).toBeGreaterThan(0);
-  await page.mouse.move(x - leaf.width * .7, y - 25, { steps: 6 });
+  await page.mouse.move(x - leaf.width * .35, y - 25, { steps: 6 });
   const held = await sheet.getAttribute('data-progress');
   expect(Number(held)).toBeCloseTo(.35, 1);
   await page.waitForTimeout(550);

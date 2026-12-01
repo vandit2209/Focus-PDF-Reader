@@ -12,3 +12,6 @@ for (const [source, target] of [
   await cp(`node_modules/pdfjs-dist/${source}`, `dist/vendor/${target}`, {
     recursive: true,
   });
+// Writes marks into PDFs; loaded only when saving or reopening a marked file.
+await cp("node_modules/pdf-lib/dist/pdf-lib.esm.min.js", "dist/vendor/pdf-lib.esm.min.js");
+await cp("node_modules/pdf-lib/LICENSE.md", "dist/vendor/PDF-LIB-LICENSE.md");
