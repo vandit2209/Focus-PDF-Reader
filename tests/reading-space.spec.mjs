@@ -93,9 +93,9 @@ test('mobile can show and hide its sidebar without losing fit or overflowing con
   await expect(page.locator('#documentSidebar')).not.toBeVisible();
   await page.locator('#sidebarToggle').click();
   await expect(page.locator('#documentSidebar')).toBeVisible();
-  const paper = await page.locator('#pages').boundingBox();
+  // The drawer covers the page instead of squeezing it.
   const viewport = await page.locator('#viewport').boundingBox();
-  expect(paper.width).toBeLessThanOrEqual(viewport.width);
+  expect(viewport.width).toBe(390);
   await page.locator('#sidebarToggle').click();
   await page.screenshot({ path: 'tests/reading-space-mobile.png' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

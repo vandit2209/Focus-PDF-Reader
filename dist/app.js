@@ -9,6 +9,10 @@ import { highlightRects } from "./highlight-geometry.js";
 import { pageWindow, comparePosition } from "./page-window.js";
 import { createBookTurn } from "./book-turn.js";
 import { createRecentFiles } from "./recent-files.js";
+import { placeMarker } from "./marker-layout.js";
+import { createImageStore, IMAGE_TYPES } from "./image-store.js";
+import { createAskPanel } from "./ask-panel.js";
+import { buildIndex, findAll, matchParts, snippet, normalizeQuery } from "./search.js";
 pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.mjs";
 const $ = (id) => document.getElementById(id);
 const palette = {
@@ -17,6 +21,8 @@ const palette = {
   blue: "#81b9ed",
   green: "#a3cf94",
 };
+// Questions and notes have their own ink, so they never blend with a reading color.
+const QUESTION_FILL = '#c5aaf2', QUESTION_INK = '#7a54c7', NOTE_INK = '#c9701f';
 const state = {
   pdf: null,
   task: null,
@@ -28,7 +34,12 @@ const state = {
   color: "yellow",
   pending: null,
   marks: [],
+  history: [],
   redo: [],
+  base: null, // Id of the last save this browser's marks are built on.
+  dirty: false, // Marks differ from what the open PDF file contains.
+  handle: null, stamp: null, recentId: null, saving: false, signed: false,
+  textBox: null,
   generation: 0,
   ready: false,
   zoom: null,
@@ -66,6 +77,34 @@ function syncSidebar() {
   $("sidebarToggle").title = sidebarCollapsed ? 'Show page sidebar' : 'Hide page sidebar';
 }
 syncSidebar();
+// Keep in step with the phone block in styles.css.
+const phone = matchMedia('(max-width: 650px), (max-height: 480px)');
+function arrangeControls() {
+  const reading = document.body.classList.contains('reading');
+  if (phone.matches) {
+    $("morePanel").append($("focusControl"), $("viewControls"));
+    if (reading) $("morePanel").append($("headerActions"));
+    document.querySelector('.statusbar').append($("markTools"));
+  } else {
+    closeMore();
+    $("saveButton").before($("focusControl"), $("markTools"));
+    if (reading) $("moreButton").before($("headerActions"));
+    document.querySelector('.statusbar').append($("viewControls"));
+  }
+}
+function closeMore() {
+  $("morePanel").hidden = true;
+  $("moreButton").setAttribute('aria-expanded', 'false');
+}
+$("moreButton").onclick = () => {
+  $("morePanel").hidden = !$("morePanel").hidden;
+  $("moreButton").setAttribute('aria-expanded', String(!$("morePanel").hidden));
+};
+document.addEventListener('pointerdown', e => {
+  if (!$("morePanel").hidden && !e.target.closest('#morePanel, #moreButton')) closeMore();
+});
+arrangeControls();
+phone.addEventListener('change', () => { arrangeControls(); if (state.ready) layoutPages(); });
 let toastTimer,
   dragDepth = 0;
 function toast(message) {
@@ -88,6 +127,8 @@ function save() {
       state.key,
       JSON.stringify({
         marks: state.marks,
+        base: state.base,
+        dirty: state.dirty,
         position: state.words[state.index]?.page === state.current
           ? positionOf(state.words[state.index]) : { page: state.current, offset: 0 },
         legacy: state.legacy,
@@ -100,6 +141,7 @@ function save() {
     );
   }
 }
+const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 function positionOf(word) {
   return word ? { page: word.page, offset: word.offset } : null;
 }
@@ -108,23 +150,60 @@ function validPosition(p) {
     Number.isInteger(p.offset) && p.offset >= 0;
 }
 function validMark(m) {
-  return ["highlight", "underline"].includes(m.type) && Object.hasOwn(palette, m.color);
+  return m && ["highlight", "underline"].includes(m.type) && Object.hasOwn(palette, m.color);
 }
-function restore() {
+function validAnchored(m) {
+  return validMark(m) && validPosition(m.start) && validPosition(m.end) && comparePosition(m.start, m.end) <= 0;
+}
+// Records can come from storage or from inside a PDF, so keep only known fields.
+function cleanMark(m, synced) {
+  const mark = { id: typeof m.id === 'string' && /^[\w-]{1,64}$/.test(m.id) ? m.id : newId(),
+    type: m.type, color: m.color, start: { page: m.start.page, offset: m.start.offset },
+    end: { page: m.end.page, offset: m.end.offset }, synced };
+  if (typeof m.note === 'string' && m.note) mark.note = m.note.slice(0, 20000);
+  if (m.question === true) {
+    mark.question = true;
+    if (m.answered === true) mark.answered = true;
+    if (typeof m.answer === 'string' && m.answer) mark.answer = m.answer.slice(0, 50000);
+    const images = (Array.isArray(m.images) ? m.images : []).filter(i => i && typeof i.id === 'string' && /^[\w-]{1,64}$/.test(i.id)
+      && IMAGE_TYPES.includes(i.type) && i.width > 0 && i.height > 0).slice(0, 40)
+      .map(i => ({ id: i.id, name: String(i.name || 'image').slice(0, 120), type: i.type, width: Number(i.width), height: Number(i.height) }));
+    if (images.length) mark.images = images;
+  }
+  if (typeof m.text === 'string' && m.text) mark.text = m.text.slice(0, 4000);
+  return mark;
+}
+/** @param embedded marks lifted from the PDF itself: { saveId, marks } or null */
+function restore(embedded = null) {
+  let saved = null, legacy = null;
   try {
-    const saved = JSON.parse(localStorage.getItem(state.key));
-    const legacy = saved?.legacy || (!saved && JSON.parse(localStorage.getItem(state.key.replace(':v2:', ':v1:'))));
-    if (saved) {
-      state.marks = (Array.isArray(saved.marks) ? saved.marks : []).filter(m =>
-        validMark(m) && validPosition(m.start) && validPosition(m.end) && comparePosition(m.start, m.end) <= 0);
-      state.restorePosition = validPosition(saved.position) ? saved.position : null;
-    }
-    if (legacy) {
-      state.legacy = { ...legacy, marks: (Array.isArray(legacy.marks) ? legacy.marks : []).filter(m =>
-        validMark(m) && Number.isInteger(m.start) && m.start >= 0 && Number.isInteger(m.end) && m.end >= m.start) };
-    }
-    state.mode = (saved || legacy)?.mode === 'sentence' ? 'sentence' : 'word';
+    saved = JSON.parse(localStorage.getItem(state.key));
+    legacy = saved?.legacy || (!saved && JSON.parse(localStorage.getItem(state.key.replace(':v2:', ':v1:'))));
   } catch { /* Unavailable or stale storage must never stop reading. */ }
+  const local = (Array.isArray(saved?.marks) ? saved.marks : []).filter(validAnchored).map(m => cleanMark(m, m.synced === true));
+  if (!embedded) {
+    state.marks = local;
+    state.base = typeof saved?.base === 'string' ? saved.base : null;
+    state.dirty = local.length > 0; // This file does not contain them.
+  } else if (saved?.base === embedded.saveId) {
+    // This browser made that save; its later edits and removals still stand.
+    state.marks = local;
+    state.base = embedded.saveId;
+    state.dirty = saved.dirty === true;
+  } else {
+    // The file was marked elsewhere. It wins, plus anything here never saved to a file.
+    const marks = embedded.marks.filter(validAnchored).map(m => cleanMark(m, true));
+    const ids = new Set(marks.map(m => m.id)), extra = local.filter(m => !m.synced && !ids.has(m.id));
+    state.marks = [...marks, ...extra];
+    state.base = embedded.saveId;
+    state.dirty = extra.length > 0;
+  }
+  if (saved) state.restorePosition = validPosition(saved.position) ? saved.position : null;
+  if (legacy) {
+    state.legacy = { ...legacy, marks: (Array.isArray(legacy.marks) ? legacy.marks : []).filter(m =>
+      validMark(m) && Number.isInteger(m.start) && m.start >= 0 && Number.isInteger(m.end) && m.end >= m.start) };
+  }
+  state.mode = (saved || legacy)?.mode === 'sentence' ? 'sentence' : 'word';
 }
 // Old global word offsets are resolved only when their preceding pages are known.
 // Keep unresolved data intact rather than forcing a whole-document text scan.
@@ -143,7 +222,8 @@ function migrateLegacy() {
   state.legacy.marks = state.legacy.marks.filter(m => {
     const start = locate(m.start), end = locate(m.end);
     if (!start || !end) return true;
-    state.marks.push({ ...m, start, end });
+    state.marks.push(cleanMark({ ...m, start, end }, false));
+    state.dirty = true;
     return false;
   });
   const position = locate(state.legacy.index);
@@ -157,12 +237,16 @@ function updateControls() {
   for (const id of [
     "highlightButton",
     "underlineButton",
+    "noteButton",
     "wordMode",
     "sentenceMode",
     "undoButton",
   ])
     $(id).disabled = !state.ready || state.navigating || !state.pages[state.current]?.wordIds.length;
-  $("undoButton").disabled ||= !state.marks.length;
+  $("undoButton").disabled ||= !state.marks.length && !state.history.length && !state.pending;
+  document.body.classList.toggle('marking', Boolean(state.pending));
+  $("saveButton").disabled = !state.ready || state.saving;
+  $("unsavedDot").hidden = !state.dirty;
   $("highlightButton").classList.toggle(
     "active",
     state.pending?.type === "highlight",
@@ -196,15 +280,45 @@ function cacheWindow(target, previous = null) {
 // Below this width a single page (or each facing page) is uncomfortable to read,
 // so Auto prefers scrolling over shrinking; above it Auto shows the whole page.
 const COMFORT = { single: 1200, spread: 740 };
-const GUTTER = 16, EDGE = 12;
+const gutter = () => phone.matches ? 8 : 16, edge = () => phone.matches ? 6 : 12;
+const TEXT_PAD = 16; // Must exceed the 15px that keepVisible reserves beside a word.
+function fitKind(spread) {
+  // A phone has no room for printed margins: let the text fill its width instead.
+  return fitMode === 'auto' && phone.matches && !spread ? 'text' : fitMode;
+}
 function fitScale(page, spread) {
   const viewport = $("viewport");
-  const width = Math.max(80, viewport.clientWidth - 2 * EDGE - (spread ? 0 : GUTTER)) / (spread ? 2 : 1);
-  const height = Math.max(80, viewport.clientHeight - 2 * EDGE);
+  const width = Math.max(80, viewport.clientWidth - 2 * edge() - (spread ? 0 : gutter())) / (spread ? 2 : 1);
+  const height = Math.max(80, viewport.clientHeight - 2 * edge());
   const fitWidth = width / page.width, fitPage = Math.min(fitWidth, height / page.height);
-  if (fitMode === 'width') return fitWidth;
-  if (fitMode === 'page') return fitPage;
+  const kind = fitKind(spread);
+  if (kind === 'page') return fitPage;
+  if (kind === 'text' && !spread && state.textBox && page.words?.length) {
+    const text = (state.textBox.right - state.textBox.left) * page.width;
+    return Math.max(fitWidth, Math.min(fitWidth * 2.2, (viewport.clientWidth - 2 * TEXT_PAD) / text));
+  }
+  if (kind !== 'auto') return fitWidth;
   return Math.min(fitWidth, Math.max(fitPage, COMFORT[spread ? 'spread' : 'single'] / page.width));
+}
+// Widest horizontal text seen so far. It only grows, so every visited page stays readable.
+function growTextBox(p) {
+  const box = { left: 1, right: 0, ...state.textBox };
+  for (const word of p.words) if (word.horizontal) for (const r of word.rects) {
+    box.left = Math.min(box.left, Math.max(0, r.x));
+    box.right = Math.max(box.right, Math.min(1, r.x + r.w));
+  }
+  if (box.right - box.left < .2) return false;
+  const grew = !state.textBox || box.left < state.textBox.left - .004 || box.right > state.textBox.right + .004;
+  if (grew) state.textBox = box;
+  return grew;
+}
+const showsText = () => fitKind(state.layout === 'spread') === 'text' && state.layout !== 'spread' && !state.zoom;
+function alignText() {
+  const viewport = $("viewport"), p = state.pages[state.current];
+  if (!showsText() || !state.textBox || !p?.words?.length) return false;
+  viewport.scrollLeft = p.shell.getBoundingClientRect().left - viewport.getBoundingClientRect().left + viewport.scrollLeft
+    + state.textBox.left * p.width * p.scale - TEXT_PAD;
+  return true;
 }
 // Smallest CSS length that is a whole number of device pixels, also under browser zoom.
 function pixelStep() {
@@ -216,6 +330,8 @@ function pixelStep() {
 function layoutPages() {
   const spread = state.layout === 'spread';
   $("pages").classList.toggle('two-sided', spread);
+  // At a fitted size every horizontal swipe can belong to the book.
+  $("pages").classList.toggle('swipe', !state.zoom);
   const step = pixelStep(), snap = length => Math.round(length / step) * step;
   const visible = visiblePages().map(i => state.pages[i]).filter(p => p?.shell);
   const active = state.pages[state.current];
@@ -223,6 +339,7 @@ function layoutPages() {
   const base = {
     width: Math.max(...visible.map(p => p.width), active.width),
     height: Math.max(...visible.map(p => p.height), active.height),
+    words: active.words,
   };
   // Whole pixels keep the resting page and the lifted sheet on one grid.
   const scale = snap(base.width * (state.zoom ?? fitScale(base, spread))) / base.width;
@@ -236,16 +353,17 @@ function layoutPages() {
     p.shell.style.height = `${snap(p.height * p.scale)}px`;
     p.inner.style.transform = `scale(${p.scale})`;
   }
-  const spine = spread ? size.width : GUTTER;
-  const center = (room, length) => snap(Math.max(EDGE, (room - length) / 2));
+  const spine = spread ? size.width : gutter();
+  const center = (room, length) => snap(Math.max(edge(), (room - length) / 2));
   for (const [name, value] of [['page-width', size.width], ['page-height', size.height], ['spine-x', spine],
     ['page-left', center($("viewport").clientWidth, spine + size.width)],
     ['page-top', center($("viewport").clientHeight, size.height)]])
     $("pages").style.setProperty(`--${name}`, `${value}px`);
   $("zoomLabel").textContent = state.zoom ? `${Math.round(state.zoom * 100)}%` : "Fit";
+  if (!state.navigating) alignText();
   scheduleRefine();
 }
-function drawRange(start, end, type, color, extra) {
+function drawRange(start, end, type, color, extra, mark = null) {
   const continuous =
     type === "highlight" || (type === "focus" && state.mode === "sentence");
   const rects = continuous
@@ -261,10 +379,65 @@ function drawRange(start, end, type, color, extra) {
       top: `${r.y * 100}%`,
       width: `${r.w * 100}%`,
       height: `${r.h * 100}%`,
-      background: palette[color] || "",
+      background: mark?.question ? QUESTION_FILL : palette[color] || "",
     });
+    if (mark) node.dataset.mark = mark.id;
     state.pages[r.page].marks.append(node);
   }
+  if (mark && (mark.question || mark.note)) drawMarker(mark, start, end, rects);
+}
+/** Make it unmistakable which sentence a question or note is about: a line under
+ * exactly its words, brackets where it starts and ends, and a badge beside it. */
+function drawMarker(mark, start, end, rects) {
+  const ink = mark.question ? QUESTION_INK : NOTE_INK;
+  const words = state.words.slice(start, end + 1);
+  function stroke(page, x, y, w, h) {
+    const p = state.pages[page], node = document.createElement('div');
+    node.className = 'mark ask';
+    node.dataset.mark = mark.id;
+    Object.assign(node.style, { left: `${x / p.width * 100}%`, top: `${y / p.height * 100}%`, width: `${w / p.width * 100}%`, height: `${h / p.height * 100}%`, background: ink });
+    p.marks.append(node);
+  }
+  const unit = r => { const p = state.pages[r.page]; return { page: r.page, x: r.x * p.width, y: r.y * p.height, w: r.w * p.width, h: r.h * p.height }; };
+  const boxes = rects.map(unit);
+  if (mark.type === 'highlight') for (const r of boxes) stroke(r.page, r.x, r.y + r.h - 1.2, r.w, 1.6);
+  const row = r => boxes.find(b => b.page === r.page && r.y + r.h / 2 > b.y && r.y + r.h / 2 < b.y + b.h) || r;
+  const first = words[0], last = words.at(-1);
+  const opening = unit({ page: first.page, ...first.rects[0] }), closing = unit({ page: last.page, ...last.rects.at(-1) });
+  if (first.offset === mark.start.offset && first.page === mark.start.page) stroke(first.page, opening.x - 2.4, row(opening).y, 2, row(opening).h);
+  if (last.offset === mark.end.offset && last.page === mark.end.page) stroke(last.page, closing.x + closing.w + .6, row(closing).y, 2, row(closing).h);
+  if (first.page !== mark.start.page || first.offset !== mark.start.offset) return;
+  const p = state.pages[first.page], label = markLabel(mark), flag = document.createElement('button');
+  // Legible at any fit, but never so large that it cannot find room.
+  const grow = Math.max(1, Math.min(1.5, 1 / p.scale));
+  const size = { w: (label.length * 6.2 + 7) * grow, h: 13 * grow };
+  const limits = { left: 0, right: p.width };
+  if (showsText() && state.textBox) {
+    limits.left = state.textBox.left * p.width - TEXT_PAD / p.scale;
+    limits.right = limits.left + $("viewport").clientWidth / p.scale;
+  }
+  const box = placeMarker({ words: p.words.filter(w => w.horizontal).flatMap(w => w.rects.map(r => unit({ page: first.page, ...r }))),
+    own: words.filter(w => w.page === first.page).flatMap(w => w.rects.map(r => unit({ page: w.page, ...r }))),
+    width: p.width, height: p.height, size, limits, taken: p.badges ||= [] });
+  p.badges.push(box);
+  flag.className = `note-flag ${box.side}${mark.question ? ' question' : ''}${mark.answered ? ' answered' : ''}`;
+  flag.dataset.mark = mark.id;
+  flag.textContent = label;
+  flag.title = mark.note || (mark.question ? 'Question' : 'Note');
+  flag.setAttribute('aria-label', `${mark.question ? 'Question' : 'Note'} ${label.slice(1)}: ${mark.note || ''}`);
+  Object.assign(flag.style, { left: `${box.x / p.width * 100}%`, top: `${box.y / p.height * 100}%`, width: `${box.w / p.width * 100}%`, height: `${box.h / p.height * 100}%`, fontSize: `${box.h * .68}px` });
+  flag.onclick = event => { event.stopPropagation(); editAt(mark); };
+  flag.onpointerdown = event => event.stopPropagation(); // A badge is not a place to lift the page.
+  flag.onpointerenter = () => emphasize(mark.id, true);
+  flag.onpointerleave = () => emphasize(mark.id, false);
+  p.flags.append(flag);
+}
+function emphasize(id, on) {
+  for (const node of $("pages").querySelectorAll(`[data-mark="${id}"]`)) node.classList.toggle('emphasis', on || ask.id === id);
+}
+function markLabel(mark) {
+  const peers = sortedMarks().filter(m => mark.question ? m.question : m.note && !m.question);
+  return `${mark.question ? 'Q' : 'N'}${peers.indexOf(mark) + 1}`;
 }
 function anchoredRange(start, end) {
   const indices = state.words.flatMap((w, i) =>
@@ -278,11 +451,12 @@ function pendingRange() {
     comparePosition(state.pending.end, hereEnd) > 0 ? state.pending.end : hereEnd];
 }
 function paint() {
-  for (const p of state.pages) p.marks?.replaceChildren();
+  for (const p of state.pages) { p.marks?.replaceChildren(); p.flags?.replaceChildren(); p.badges = []; }
   for (const m of state.marks) {
     const range = anchoredRange(m.start, m.end);
-    if (range) drawRange(...range, m.type, m.color, "saved");
+    if (range) drawRange(...range, m.type, m.color, "saved", m);
   }
+  paintHits();
   if (state.words.length && state.pages[state.current]?.wordIds.length) {
     const focus = focusRange(state.index, state.mode, state.sentences);
     drawRange(...focus, "focus");
@@ -291,6 +465,7 @@ function paint() {
       if (range) drawRange(...range, state.pending.type, state.color, "preview");
     }
   }
+  if (ask.id) emphasize(ask.id, true);
   updateControls();
 }
 function updatePosition() {
@@ -310,7 +485,9 @@ function updatePosition() {
     button.classList.toggle('active', active);
     button.setAttribute('aria-current', active ? 'page' : 'false');
   }
-  status(state.pending
+  status(state.pending && phone.matches
+    ? `Tap the last word, then ${state.pending.type === 'highlight' ? '▰' : 'U'} again`
+    : state.pending
     ? `${state.pending.type === 'highlight' ? 'Highlight' : 'Underline'} preview · move to the end, then Ctrl+${state.pending.type === 'highlight' ? 'H' : 'U'} to finish · Esc to cancel`
     : word && word.page === state.current
       ? `${state.mode === 'word' ? 'Word' : 'Sentence'} focus · ${word.text.slice(0, 65)} · Arrow keys to move`
@@ -381,21 +558,126 @@ function setMode(mode) {
   keepVisible();
   save();
 }
+// ---- Marks: every change goes through commit() so it can be undone.
+function apply(op, backwards) {
+  if (op.kind === 'edit') {
+    const mark = state.marks.find(m => m.id === op.id);
+    if (mark) Object.assign(mark, backwards ? op.before : op.after, { synced: false });
+  } else if ((op.kind === 'add') !== backwards) {
+    state.marks.splice(Math.min(op.index, state.marks.length), 0, op.mark);
+  } else state.marks = state.marks.filter(m => m.id !== op.mark.id);
+}
+function marksChanged() {
+  state.dirty = true;
+  if (menuMark && !state.marks.some(m => m.id === menuMark)) closeMarkMenu();
+  save();
+  ask.sync();
+  paint();
+  updatePosition();
+  renderMarks();
+}
+function commit(op) {
+  apply(op, false);
+  state.history.push(op);
+  state.redo = [];
+  marksChanged();
+}
+function addMark(type, start, end, extra = {}) {
+  const mark = { id: newId(), type, color: state.color, start, end, synced: false, ...extra };
+  mark.text = loadedText(mark);
+  commit({ kind: 'add', mark, index: state.marks.length });
+  return mark;
+}
+function removeMark(mark) {
+  commit({ kind: 'remove', mark, index: state.marks.indexOf(mark) });
+}
+function editMark(mark, after, merge = null) {
+  const before = Object.fromEntries(Object.keys(after).map(key => [key, mark[key]]));
+  if (!Object.keys(after).some(key => (after[key] || '') !== (before[key] || ''))) return;
+  const last = state.history.at(-1);
+  if (merge && last?.merge === merge) {
+    // Continued typing extends the previous undo step.
+    Object.assign(last.after, after);
+    apply(last, false);
+    marksChanged();
+  } else commit({ kind: 'edit', id: mark.id, before, after, merge });
+}
+function loadedText(mark) {
+  // Only trustworthy when every page of the range is in memory.
+  for (let i = mark.start.page; i <= mark.end.page; i++) if (!state.pages[i]?.loaded) return undefined;
+  return state.words.filter(w => comparePosition(positionOf(w), mark.start) >= 0 && comparePosition(positionOf(w), mark.end) <= 0)
+    .map(w => w.text).join(' ').slice(0, 4000) || undefined;
+}
 function toggleMark(type) {
-  if (!state.ready || state.navigating || !state.pages[state.current]?.wordIds.length) return;
+  if (!state.ready || state.navigating || !state.pages[state.current]?.wordIds.length) return null;
+  closeMarkMenu();
+  let mark = null;
   if (state.pending?.type === type) {
     const [start, end] = pendingRange();
-    state.marks.push({ start, end, type, color: state.color });
     state.pending = null;
-    state.redo = [];
-    save();
+    mark = addMark(type, start, end);
   } else {
     const [start, end] = focusRange(state.index, state.mode, state.sentences);
     state.pending = { start: positionOf(state.words[start]), end: positionOf(state.words[end]), type };
   }
   paint();
   updatePosition();
+  return mark;
 }
+function marksAt(position) {
+  return state.marks.filter(m => comparePosition(m.start, position) <= 0 && comparePosition(m.end, position) >= 0);
+}
+/** Notes and questions belong to a sentence, whichever way the reader is moving. */
+function noteHere(question = false) {
+  if (!state.ready || state.navigating || !state.pages[state.current]?.wordIds.length) return;
+  let mark = state.pending ? toggleMark(state.pending.type) : marksAt(positionOf(state.words[state.index])).at(-1);
+  if (!mark) {
+    const [start, end] = focusRange(state.index, 'sentence', state.sentences);
+    mark = addMark('highlight', positionOf(state.words[start]), positionOf(state.words[end]), question ? { question: true } : {});
+  } else if (question && !mark.question) editMark(mark, { question: true });
+  editAt(mark, true);
+}
+function editAt(mark, focusNote = false) {
+  if (mark.question) {
+    closeMarkMenu();
+    ask.open(mark.id, focusNote ? (mark.note ? 'answer' : 'question') : null);
+    emphasizeOnly(mark.id);
+    return;
+  }
+  const boxes = [...document.querySelectorAll(`.visible-page .mark[data-mark="${mark.id}"]`)].map(node => node.getBoundingClientRect());
+  openMarkMenu(mark, boxes.length ? { left: boxes.at(-1).left, top: Math.min(...boxes.map(b => b.top)),
+    bottom: Math.max(...boxes.map(b => b.bottom)) } : null, focusNote);
+}
+function emphasizeOnly(id) {
+  for (const node of $("pages").querySelectorAll('.emphasis')) node.classList.remove('emphasis');
+  if (id) emphasize(id, true);
+}
+// ---- Questions: a panel beside the page, with a written answer and images
+const images = createImageStore({ newId, onMemoryOnly: () => toast('This browser will not keep images. Save into the PDF to keep them.') });
+const ask = createAskPanel({
+  images, toast,
+  find: id => state.marks.find(m => m.id === id && m.question),
+  documentKey: () => state.key,
+  edit(id, after, merge) {
+    const last = state.history.at(-1);
+    if (id === null) { if (last) last.merge = null; return; }
+    const mark = state.marks.find(m => m.id === id);
+    if (mark) editMark(mark, after, merge);
+  },
+  remove: mark => removeMark(mark),
+  goTo: mark => goTo(mark.start),
+  list(mark, direction = 0) {
+    const all = sortedMarks().filter(m => m.question), at = all.indexOf(mark);
+    return { label: markLabel(mark), page: pageLabel(mark), position: at + 1, total: all.length,
+      next: direction && all.length > 1 ? all[(at + direction + all.length) % all.length] : null };
+  },
+  onLayout() {
+    emphasizeOnly(ask.id);
+    if (!state.ready) return;
+    layoutPages();
+    if (!state.navigating) keepVisible();
+  },
+});
 function undo(redo = false) {
   if (state.pending) {
     state.pending = null;
@@ -403,15 +685,501 @@ function undo(redo = false) {
     updatePosition();
     return;
   }
-  const from = redo ? state.redo : state.marks,
-    to = redo ? state.marks : state.redo;
-  if (from.length) {
-    to.push(from.pop());
-    save();
-    paint();
-    updatePosition();
+  let op = redo ? state.redo.pop() : state.history.pop();
+  // After reopening there is no session history, but the newest mark can still be undone.
+  if (!op && !redo && state.marks.length)
+    op = { kind: 'add', mark: state.marks.at(-1), index: state.marks.length - 1 };
+  if (!op) return;
+  apply(op, !redo);
+  (redo ? state.history : state.redo).push(op);
+  marksChanged();
+}
+// ---- A small editor beside a mark
+let menuMark = null;
+function openMarkMenu(mark, box, focusNote = false) {
+  if (menuMark && menuMark !== mark.id) closeMarkMenu();
+  menuMark = mark.id;
+  const menu = $("markMenu");
+  menu.hidden = false;
+  $("markNote").value = mark.note || '';
+  $("markColors").hidden = mark.type === 'underline'; // Underlines are always blue.
+  for (const b of $("markColors").children) b.classList.toggle('active', b.dataset.markColor === mark.color);
+  const view = $("viewport").getBoundingClientRect();
+  box ||= { left: view.left + 40, right: view.left + 40, top: view.top + 40, bottom: view.top + 40 };
+  const below = box.bottom + 8 + menu.offsetHeight < innerHeight - 50;
+  menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, box.left))}px`;
+  menu.style.top = `${Math.max(8, below ? box.bottom + 8 : box.top - menu.offsetHeight - 8)}px`;
+  if (focusNote) $("markNote").focus();
+}
+$("questionToggle").onclick = () => {
+  const mark = state.marks.find(m => m.id === menuMark);
+  if (!mark) return;
+  editMark(mark, { question: true, note: $("markNote").value.trim() || undefined });
+  editAt(mark, true);
+};
+function commitNote() {
+  const mark = state.marks.find(m => m.id === menuMark);
+  if (mark) editMark(mark, { note: $("markNote").value.trim() || undefined });
+}
+function closeMarkMenu() {
+  if (!menuMark) return;
+  commitNote();
+  menuMark = null;
+  $("markMenu").hidden = true;
+}
+$("markNote").onchange = commitNote;
+$("closeMarkMenu").onclick = () => { closeMarkMenu(); $("viewport").focus({ preventScroll: true }); };
+$("removeMark").onclick = () => {
+  const mark = state.marks.find(m => m.id === menuMark);
+  menuMark = null;
+  $("markMenu").hidden = true;
+  if (mark) removeMark(mark);
+  $("viewport").focus({ preventScroll: true });
+};
+$("markMenu").addEventListener('keydown', e => {
+  if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
+    e.preventDefault();
+    e.stopPropagation();
+    $("closeMarkMenu").click();
+  }
+});
+for (const b of $("markColors").children) b.onclick = () => {
+  const mark = state.marks.find(m => m.id === menuMark);
+  if (!mark) return;
+  editMark(mark, { color: b.dataset.markColor });
+  for (const other of $("markColors").children) other.classList.toggle('active', other === b);
+};
+document.addEventListener('pointerdown', e => {
+  if (menuMark && !e.target.closest('#markMenu, .note-flag')) closeMarkMenu();
+});
+$("viewport").addEventListener('scroll', () => { if (document.activeElement !== $("markNote")) closeMarkMenu(); }, { passive: true });
+// ---- Sidebar tabs and the list of marks
+function showTab(tab, open = true) {
+  if (open && sidebarCollapsed) { sidebarCollapsed = false; syncSidebar(); }
+  $("documentSidebar").dataset.tab = tab;
+  for (const name of ['pages', 'marks', 'search']) {
+    $(`${name}Panel`).hidden = name !== tab;
+    $(`${name}Tab`).setAttribute('aria-selected', String(name === tab));
+  }
+  if (tab === 'marks') renderMarks();
+  if (state.ready && !state.navigating) layoutPages();
+  if (tab === 'pages') requestThumbnails();
+}
+for (const tab of document.querySelectorAll('.sidebar-tabs button')) tab.onclick = () => showTab(tab.dataset.tab);
+// Choosing something from the drawer should reveal it.
+function afterSidebarChoice() {
+  if (!phone.matches || sidebarCollapsed) return;
+  sidebarCollapsed = true;
+  syncSidebar();
+}
+const sortedMarks = () => [...state.marks].sort((a, b) => comparePosition(a.start, b.start));
+const pageLabel = mark => mark.start.page === mark.end.page ? `Page ${mark.start.page + 1}` : `Pages ${mark.start.page + 1}–${mark.end.page + 1}`;
+const filters = {
+  all: () => true,
+  notes: mark => Boolean(mark.note) && !mark.question,
+  questions: mark => Boolean(mark.question),
+  open: mark => mark.question && !mark.answered,
+};
+let filter = 'all';
+for (const b of $("markFilters").children) b.onclick = () => { filter = b.dataset.filter; renderMarks(); };
+function renderMarks() {
+  $("marksTab").textContent = state.marks.length ? `Review ${state.marks.length}` : 'Review';
+  $("exportButton").hidden = $("markFilters").hidden = !state.marks.length;
+  for (const b of $("markFilters").children) {
+    b.setAttribute('aria-pressed', String(b.dataset.filter === filter));
+    b.querySelector('span').textContent = state.marks.filter(filters[b.dataset.filter]).length;
+  }
+  const listed = sortedMarks().filter(filters[filter]);
+  $("marksEmpty").hidden = listed.length > 0;
+  $("marksEmpty").textContent = !state.marks.length
+    ? 'Highlights, notes and questions are listed here. Press N to note a sentence, or Q to ask a question about it.'
+    : filter === 'open' && state.marks.some(m => m.question) ? 'Every question is answered.' : 'Nothing here yet.';
+  if ($("marksPanel").hidden) return;
+  $("markList").replaceChildren(...listed.map(mark => {
+    const item = document.createElement('li'), button = document.createElement('button');
+    button.className = 'mark-entry';
+    button.dataset.entry = mark.id;
+    button.style.setProperty('--entry-color', mark.question ? QUESTION_INK : mark.type === 'underline' ? '#2265c8' : palette[mark.color]);
+    const where = document.createElement('small');
+    where.textContent = `${mark.question || mark.note ? `${markLabel(mark)} · ` : ''}${pageLabel(mark)} · ${mark.question ? (mark.answered ? 'Answered question' : 'Question')
+      : mark.note ? 'Note' : mark.type === 'underline' ? 'Underline' : 'Highlight'}`;
+    const excerpt = document.createElement('span');
+    excerpt.className = 'excerpt';
+    excerpt.textContent = mark.text || 'Open the page to see this text';
+    button.append(where, excerpt);
+    if (mark.note) { const note = document.createElement('em'); note.textContent = mark.note; button.append(note); }
+    const count = mark.images?.length || 0;
+    if (mark.answer || count) {
+      const answer = document.createElement('span');
+      answer.className = 'entry-answer';
+      answer.textContent = [mark.answer, count && `${count} ${count === 1 ? 'image' : 'images'}`].filter(Boolean).join(' · ');
+      button.append(answer);
+    }
+    button.classList.toggle('answered', Boolean(mark.answered));
+    button.onclick = async () => {
+      afterSidebarChoice();
+      if (await goTo(mark.start)) editAt(mark);
+    };
+    const remove = document.createElement('button');
+    remove.className = 'icon-button remove-entry';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove ${mark.type} on ${pageLabel(mark).toLowerCase()}`);
+    remove.onclick = () => removeMark(mark);
+    item.append(button, remove);
+    if (mark.question) {
+      const label = document.createElement('label'), box = document.createElement('input');
+      label.className = 'answer-check';
+      box.type = 'checkbox';
+      box.checked = Boolean(mark.answered);
+      box.onchange = () => editMark(mark, { answered: box.checked || undefined });
+      label.append(box, 'Answered');
+      item.append(label);
+    }
+    return item;
+  }));
+}
+function fillMarkTexts() {
+  let filled = false;
+  for (const mark of state.marks) if (!mark.text) filled = Boolean(mark.text = loadedText(mark)) || filled;
+  if (filled) renderMarks();
+}
+async function goTo(position) {
+  if (!state.ready || state.navigating) return false;
+  const generation = state.generation;
+  await navigatePage(position.page, { position, instant: true });
+  return generation === state.generation && state.current === position.page;
+}
+// ---- Search
+const search = { query: '', hits: [], active: -1, token: 0, done: true };
+async function pageIndex(i) {
+  const p = state.pages[i];
+  if (p.search) return p.search;
+  const generation = state.generation;
+  const pdfPage = await state.pdf.getPage(i + 1);
+  const text = await pdfPage.getTextContent();
+  const items = text.items.filter(item => typeof item.str === 'string').map(({ str, hasEOL }) => ({ str, hasEOL }));
+  if (!p.shell && !p.thumbTask && generation === state.generation) pdfPage.cleanup();
+  return p.search = { items, index: buildIndex(items) };
+}
+function resetSearch() {
+  search.token++;
+  Object.assign(search, { query: '', hits: [], active: -1, done: true });
+  $("searchInput").value = '';
+  renderResults();
+}
+async function runSearch(query) {
+  const token = ++search.token, generation = state.generation;
+  Object.assign(search, { query: normalizeQuery(query), hits: [], active: -1, done: false });
+  if (!search.query || !state.ready) { search.done = true; renderResults(); paint(); return; }
+  let drawn = 0;
+  for (let i = 0; i < state.pages.length; i++) {
+    let page;
+    try { page = await pageIndex(i); }
+    catch { if (generation !== state.generation) return; continue; } // One unreadable page must not stop the rest.
+    if (token !== search.token || generation !== state.generation) return;
+    for (const range of findAll(page.index, search.query)) search.hits.push({ page: i, range, ...snippet(page.items, page.index, range) });
+    if (performance.now() - drawn > 150) {
+      drawn = performance.now();
+      renderResults(i + 1);
+      await new Promise(resolve => setTimeout(resolve));
+      if (token !== search.token || generation !== state.generation) return;
+    }
+  }
+  search.done = true;
+  renderResults();
+  paint();
+}
+const SHOWN_RESULTS = 300;
+function renderResults(scanned = 0) {
+  const { hits, query, done } = search;
+  const count = `${hits.length} ${hits.length === 1 ? 'match' : 'matches'}`;
+  $("searchStatus").textContent = !query ? 'Searches the text of every page.'
+    : !done ? `${count} · searching page ${scanned} of ${state.pages.length}…`
+    : !hits.length ? 'No matches. Scanned pages have no searchable text.'
+    : (search.active >= 0 ? `Match ${search.active + 1} of ${hits.length}` : count)
+      + (hits.length > SHOWN_RESULTS ? ` · first ${SHOWN_RESULTS} listed` : '');
+  $("searchPrevious").disabled = $("searchNext").disabled = !hits.length;
+  const list = $("searchResults");
+  if (!hits.length) list.replaceChildren();
+  // Results only ever grow while one query runs, so append instead of rebuilding.
+  if (list.dataset.token !== String(search.token)) { list.replaceChildren(); list.dataset.token = search.token; }
+  for (let i = list.children.length; i < Math.min(hits.length, SHOWN_RESULTS); i++) {
+    const hit = hits[i], item = document.createElement('li'), button = document.createElement('button');
+    button.className = 'search-result';
+    const where = document.createElement('small'), match = document.createElement('mark');
+    where.textContent = `Page ${hit.page + 1}`;
+    match.textContent = hit.match;
+    button.append(where, hit.before, match, hit.after);
+    button.onclick = () => { afterSidebarChoice(); void goToHit(i); };
+    item.append(button);
+    list.append(item);
+  }
+  for (const [i, item] of [...list.children].entries()) item.firstChild.classList.toggle('active', i === search.active);
+}
+async function goToHit(i) {
+  const { hits, token } = search;
+  if (!hits.length || state.navigating) return;
+  search.active = (i + hits.length) % hits.length;
+  const hit = hits[search.active];
+  renderResults();
+  $("searchResults").children[search.active]?.scrollIntoView({ block: 'nearest' });
+  if (state.current !== hit.page) await navigatePage(hit.page, { instant: true, keepFocus: true });
+  if (token !== search.token || state.current !== hit.page) return;
+  const p = state.pages[hit.page], [part] = matchParts(p.search.index, hit.range);
+  const id = p.wordIds.find(id => { const w = state.words[id];
+    return w.item > part.item || w.item === part.item && w.start + w.text.length > part.start; });
+  if (id !== undefined) setIndex(id); else paint();
+}
+function stepHit(direction) {
+  if (search.active < 0) {
+    const first = search.hits.findIndex(hit => hit.page >= state.current);
+    return goToHit(first < 0 ? 0 : first);
+  }
+  return goToHit(search.active + direction);
+}
+// Matches are drawn from the text layer itself, so they are exact even inside words.
+function paintHits() {
+  if (!search.query) return;
+  for (const p of state.pages) {
+    if (!p.loaded || !p.search || !p.textLayer) continue;
+    const bounds = p.inner.getBoundingClientRect();
+    search.hits.forEach((hit, i) => {
+      if (hit.page !== p.number - 1) return;
+      for (const part of matchParts(p.search.index, hit.range)) {
+        const node = p.textLayer.textDivs[part.item]?.firstChild;
+        if (node?.nodeType !== Node.TEXT_NODE) continue;
+        const range = document.createRange();
+        range.setStart(node, Math.min(part.start, node.length));
+        range.setEnd(node, Math.min(part.end, node.length));
+        for (const r of range.getClientRects()) {
+          const mark = document.createElement('div');
+          mark.className = `mark search${i === search.active ? ' active' : ''}`;
+          Object.assign(mark.style, { left: `${(r.left - bounds.left) / bounds.width * 100}%`, top: `${(r.top - bounds.top) / bounds.height * 100}%`,
+            width: `${r.width / bounds.width * 100}%`, height: `${r.height / bounds.height * 100}%` });
+          p.marks.append(mark);
+        }
+      }
+    });
   }
 }
+function openSearch() {
+  showTab('search');
+  $("searchInput").focus();
+  $("searchInput").select();
+}
+let searchTimer;
+$("searchButton").onclick = openSearch;
+$("searchInput").oninput = e => { clearTimeout(searchTimer); searchTimer = setTimeout(() => void runSearch(e.target.value), 180); };
+$("searchInput").onkeydown = async e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (normalizeQuery(e.target.value) !== search.query) { clearTimeout(searchTimer); await runSearch(e.target.value); }
+    void stepHit(e.shiftKey ? -1 : 1);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    resetSearch();
+    paint();
+    if (phone.matches) afterSidebarChoice(); else showTab('pages', false);
+    $("viewport").focus({ preventScroll: true });
+  }
+};
+$("searchPrevious").onclick = () => void stepHit(-1);
+$("searchNext").onclick = () => void stepHit(1);
+// ---- Saving marks into the PDF, and exporting them as text
+/** Words of any page, laid out off screen when the page is not in memory. */
+async function pageWords(i, generation) {
+  const p = state.pages[i];
+  if (p.loaded) return p;
+  const pdfPage = await state.pdf.getPage(i + 1);
+  const viewport = pdfPage.getViewport({ scale: 1.35 });
+  const host = document.createElement('div'), inner = document.createElement('div'), layer = document.createElement('div');
+  host.className = 'offscreen-page';
+  inner.className = 'page-inner';
+  layer.className = 'textLayer';
+  Object.assign(inner.style, { width: `${viewport.width}px`, height: `${viewport.height}px` });
+  inner.style.setProperty('--scale-factor', viewport.scale);
+  inner.style.setProperty('--total-scale-factor', viewport.scale);
+  inner.append(layer);
+  host.append(inner);
+  document.body.append(host);
+  try {
+    const source = await pdfPage.getTextContent();
+    const textLayer = new pdfjs.TextLayer({ textContentSource: source, container: layer, viewport });
+    await textLayer.render();
+    if (generation !== state.generation) throw Error('Another document was opened.');
+    const copy = { number: i + 1, viewport, inner, width: viewport.width, height: viewport.height, words: [] };
+    extractWords(copy, textLayer, source);
+    state.counts[i] = copy.words.length;
+    return copy;
+  } finally {
+    host.remove();
+    if (!p.shell && !p.thumbTask) pdfPage.cleanup();
+  }
+}
+async function resolveMarks(generation) {
+  // Marks from the first storage format count words from the start of the document.
+  if (state.legacy?.marks.length) {
+    for (let i = 0; i < state.pages.length && state.legacy?.marks.length; i++) {
+      if (state.counts[i] === undefined) await pageWords(i, generation);
+      migrateLegacy();
+    }
+  }
+  const pages = new Map(), resolved = [];
+  for (const mark of state.marks) {
+    const words = [], sizes = {};
+    for (let i = mark.start.page; i <= mark.end.page; i++) {
+      if (!pages.has(i)) pages.set(i, await pageWords(i, generation));
+      const p = pages.get(i);
+      sizes[i] = p;
+      words.push(...p.words.filter(w => comparePosition(positionOf(w), mark.start) >= 0 && comparePosition(positionOf(w), mark.end) <= 0));
+    }
+    mark.text ||= words.map(w => w.text).join(' ').slice(0, 4000) || undefined;
+    const rects = mark.type === 'highlight' ? highlightRects(words, 0, words.length - 1, sizes)
+      : words.flatMap(w => w.rects.map(r => ({ page: w.page, ...r })));
+    const areas = [];
+    for (const r of rects) {
+      let area = areas.find(a => a.page === r.page);
+      if (!area) areas.push(area = { page: r.page, quads: [] });
+      const p = sizes[r.page], point = (x, y) => p.viewport.convertToPdfPoint(x * p.width, y * p.height);
+      area.quads.push([point(r.x, r.y), point(r.x + r.w, r.y), point(r.x, r.y + r.h), point(r.x + r.w, r.y + r.h)]);
+    }
+    resolved.push({ mark, areas });
+  }
+  return resolved;
+}
+function download(blob, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+const baseName = () => $("fileName").textContent.replace(/\.pdf$/i, '');
+async function saveToPDF() {
+  if (!state.ready || state.saving) return;
+  closeMarkMenu();
+  ask.flush();
+  const generation = state.generation;
+  state.saving = true;
+  updateControls();
+  try {
+    // Ask first: pickers and permission prompts only work right after the click.
+    let target = state.handle, notice = '';
+    if (target && state.signed) { target = null; notice = 'This PDF is digitally signed, so the original was left alone. '; }
+    if (target) {
+      const allowed = await target.queryPermission({ mode: 'readwrite' }) === 'granted'
+        || await target.requestPermission({ mode: 'readwrite' }) === 'granted';
+      const disk = allowed ? await target.getFile().catch(() => null) : null;
+      if (!allowed) { target = null; notice = 'Without permission to change the original, Margin saved a copy. '; }
+      else if (!disk) { target = null; notice = 'The original has moved, so Margin saved a copy. '; }
+      else if (disk.size !== state.stamp.size || disk.lastModified !== state.stamp.lastModified) {
+        target = null; notice = 'The file changed outside Margin, so it was not overwritten. ';
+      }
+    }
+    if (!target && window.showSaveFilePicker) {
+      try {
+        target = await window.showSaveFilePicker({
+          suggestedName: `${baseName().replace(/ \(marked\)$/, '')} (marked).pdf`,
+          types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }],
+        });
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+        target = null; // No picker right now: download instead.
+      }
+    }
+    if (generation !== state.generation) return;
+    const resolved = await resolveMarks(generation);
+    const snapshot = JSON.stringify(state.marks);
+    const { embedMarks } = await import('./pdf-marks.js');
+    const saveId = newId() + newId().slice(0, 8);
+    const records = resolved.filter(r => r.areas.length).map(({ mark: { synced, ...record }, areas }) => ({
+      record, areas, color: record.type === 'underline' ? '#2265c8' : record.question ? QUESTION_FILL : palette[record.color] }));
+    let missing = 0;
+    for (const entry of records) {
+      entry.images = [];
+      for (const picture of entry.record.images || []) {
+        const blob = await images.get(picture.id);
+        if (blob) entry.images.push({ id: picture.id, type: picture.type, bytes: new Uint8Array(await blob.arrayBuffer()) });
+        else missing++;
+      }
+    }
+    if (missing) notice += `${missing} ${missing === 1 ? 'image is' : 'images are'} no longer in this browser and could not be included. `;
+    const fingerprint = state.pdf.fingerprints[0], pageCount = state.pages.length;
+    const { bytes } = await embedMarks(await state.pdf.getData(), records, { saveId, fingerprint });
+    // Never hand over a file that has not been read back successfully.
+    const check = pdfjs.getDocument({ ...documentOptions(), data: bytes.slice() });
+    try {
+      const copy = await check.promise;
+      if (copy.numPages !== pageCount || copy.fingerprints[0] !== fingerprint) throw Error('the result did not match the original');
+      await copy.getPage(pageCount);
+    } finally { await check.destroy(); }
+    if (generation !== state.generation) return;
+    let name = `${baseName().replace(/ \(marked\)$/, '')} (marked).pdf`;
+    if (target) {
+      const writable = await target.createWritable(); // Replaces the file only on close().
+      try { await writable.write(bytes); await writable.close(); }
+      catch (error) { await writable.abort?.().catch(() => {}); throw error; }
+      name = target.name;
+    } else download(new Blob([bytes], { type: 'application/pdf' }), name);
+    if (generation !== state.generation) return;
+    state.base = saveId;
+    if (JSON.stringify(state.marks) === snapshot) {
+      state.dirty = false;
+      for (const mark of state.marks) mark.synced = true;
+    }
+    if (target) {
+      const file = await target.getFile();
+      state.handle = target;
+      state.stamp = { size: file.size, lastModified: file.lastModified };
+      $("fileName").textContent = name;
+      recentFiles.remember(file, { handle: target, id: state.recentId }).catch(() => {});
+    }
+    save();
+    renderMarks();
+    toast(`${notice}Saved ${records.length} ${records.length === 1 ? 'mark' : 'marks'} in ${name}. You can still undo or remove them here.`);
+  } catch (error) {
+    if (generation === state.generation) toast(/encrypt/i.test(error.message)
+      ? 'Password-protected PDFs cannot be rewritten. Your marks are still kept in this browser, and can be exported as text.'
+      : `The PDF was not saved: ${error.message}. Your marks are still kept in this browser.`);
+  } finally {
+    state.saving = false;
+    if (generation === state.generation) updateControls();
+  }
+}
+async function exportNotes() {
+  ask.flush();
+  const generation = state.generation;
+  try {
+    await resolveMarks(generation);
+    const marks = sortedMarks(), pictures = marks.some(m => m.images?.length);
+    // Markdown cannot carry pictures, so notes with images become one self-contained page.
+    const escape = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const lines = [], add = (markdown, html) => lines.push(pictures ? html() : `${markdown()}\n`);
+    const block = (tag, text, label = '') => `<${tag}>${label}${escape(text).replace(/\n/g, '<br>')}</${tag}>`;
+    add(() => `# ${baseName()}`, () => block('h1', baseName()));
+    let page = -1;
+    for (const mark of marks) {
+      if (mark.start.page !== page) { page = mark.start.page; add(() => `## Page ${page + 1}`, () => block('h2', `Page ${page + 1}`)); }
+      add(() => `> ${mark.text || '(no text)'}`, () => block('blockquote', mark.text || '(no text)'));
+      const title = `Question${mark.answered ? ' (answered)' : ''}:`;
+      if (mark.question) add(() => `**${title}** ${mark.note || ''}`, () => block('p', mark.note || '', `<strong>${title}</strong> `));
+      else if (mark.note) add(() => mark.note, () => block('p', mark.note));
+      if (mark.answer) add(() => `**Answer:** ${mark.answer}`, () => block('p', mark.answer, '<strong>Answer:</strong> '));
+      for (const picture of mark.images || []) {
+        const blob = await images.get(picture.id);
+        if (!blob) continue;
+        const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
+        lines.push(`<p><img src="${data}" alt="${escape(picture.name)}"></p>`);
+      }
+    }
+    if (generation !== state.generation) return;
+    if (pictures) download(new Blob([`<!doctype html><meta charset="utf-8"><title>${escape(baseName())} – notes</title><style>body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#253d37}blockquote{border-left:4px solid #c5aaf2;margin:24px 0 8px;padding:2px 14px;color:#577264}img{max-width:100%}</style>${lines.join('\n')}`], { type: 'text/html' }), `${baseName()} – notes.html`);
+    else download(new Blob([lines.join('\n')], { type: 'text/markdown' }), `${baseName()} – notes.md`);
+  } catch (error) { if (generation === state.generation) toast(`Notes could not be exported: ${error.message}`); }
+}
+$("saveButton").onclick = () => void saveToPDF();
+$("exportButton").onclick = () => void exportNotes();
+$("noteButton").onclick = () => noteHere();
 const MAX_PIXELS = 48e6; // Largest bitmap for a page being read (about 192 MB).
 const SMOOTH_PIXELS = 12e6; // Budget for hidden neighbors and for oversampling 1x displays.
 function rasterRatio(p) {
@@ -481,6 +1249,8 @@ function scheduleRefine() {
   const token = ++refineToken;
   refineTimer = setTimeout(async () => {
     const generation = state.generation;
+    // Badges are sized and placed for the scale they are seen at.
+    if (state.ready && !state.navigating && state.marks.some(m => m.question || m.note)) paint();
     const order = state.pages.filter(p => p.shell && p.rendered)
       .sort((a, b) => Math.abs(a.number - 1 - state.current) - Math.abs(b.number - 1 - state.current));
     const seen = p => p.shell?.classList.contains('visible-page');
@@ -526,6 +1296,8 @@ function extractWords(p, textLayer, content) {
           baseline,
           em,
           horizontal,
+          item: itemIndex,
+          start: match.index,
         });
 
       }
@@ -648,7 +1420,7 @@ function releasePage(p) {
   p.textLayer?.cancel();
   p.shell?.remove();
   if (p.canvas) p.canvas.width = p.canvas.height = 0;
-  Object.assign(p, { shell: null, inner: null, canvas: null, marks: null, textLayer: null,
+  Object.assign(p, { shell: null, inner: null, canvas: null, marks: null, flags: null, textLayer: null,
     words: [], wordIds: [], loaded: false, rendered: false, quality: 0, wanted: 0 });
   if (!p.thumbTask) p.pdfPage?.cleanup();
   p.pdfPage = null;
@@ -680,11 +1452,13 @@ async function loadPage(p, generation) {
   const marks = document.createElement('div');
   marks.className = 'marks-layer';
   marks.setAttribute('aria-hidden', 'true');
-  inner.append(canvas, layer, marks);
+  const flags = document.createElement('div');
+  flags.className = 'flags-layer';
+  inner.append(canvas, layer, marks, flags);
   shell.append(inner);
   $("pages").append(shell);
   Object.assign(p, { pdfPage, viewport, width: viewport.width, height: viewport.height,
-    shell, inner, canvas, marks, scale: 1, words: [] });
+    shell, inner, canvas, marks, flags, scale: 1, words: [] });
   showCurrent();
   // Hidden neighbors still have layout so PDF.js character ranges stay accurate.
   const content = await pdfPage.getTextContent();
@@ -694,6 +1468,7 @@ async function loadPage(p, generation) {
   if (generation !== state.generation) return;
   extractWords(p, p.textLayer, content);
   state.counts[p.number - 1] = p.words.length;
+  if (growTextBox(p) && !state.navigating) layoutPages();
   if (!p.words.length) {
     const message = document.createElement('div');
     message.className = 'page-message';
@@ -703,8 +1478,12 @@ async function loadPage(p, generation) {
   inner.addEventListener('click', e => {
     const id = hitWord(p, e);
     if (id >= 0) {
+      const marking = state.pending;
       setIndex(id, false);
       $("viewport").focus({ preventScroll: true });
+      const mark = marking ? null : marksAt(positionOf(state.words[id])).at(-1);
+      if (mark?.question) editAt(mark);
+      else if (mark) openMarkMenu(mark, { left: e.clientX - 40, top: e.clientY - 14, bottom: e.clientY + 14 });
     }
   });
   inner.addEventListener('mousemove', e => {
@@ -719,6 +1498,7 @@ async function loadPage(p, generation) {
   rebuildWords();
   migrateLegacy();
   applyRestoredPosition();
+  fillMarkTexts();
   paint();
 }
 async function warmPages() {
@@ -753,13 +1533,14 @@ function visibleRegion() {
 }
 async function navigatePage(target, options = {}) {
   if (!state.ready || state.navigating || target < 0 || target >= state.pages.length) return;
+  closeMarkMenu();
   state.userMoved = true;
   state.restorePosition = null;
   const generation = state.generation, previous = state.current;
   const previousPosition = positionOf(state.words[state.index]);
   const previousScroll = { top: $("viewport").scrollTop, left: $("viewport").scrollLeft };
   const backwards = target < previous;
-  const turning = spreadStart(target) !== spreadStart(previous);
+  const turning = !options.instant && spreadStart(target) !== spreadStart(previous);
   let cancelled = false, turners = [];
   state.navigating = true;
   if (turning) state.turnSize = {
@@ -790,7 +1571,7 @@ async function navigatePage(target, options = {}) {
       // A held sheet must stay under the pointer, including midway down a zoomed page.
       if (!options.drag) {
         $("viewport").scrollTop = 0;
-        $("viewport").scrollLeft = 0;
+        if (!alignText()) $("viewport").scrollLeft = 0;
       }
       book.prepare(fromLeaf || null, toLeaf || null, backwards, {
         ...state.turnSize, backPage,
@@ -845,7 +1626,7 @@ async function navigatePage(target, options = {}) {
       updatePosition();
       updateControls();
       void warmPages();
-      $("viewport").focus({ preventScroll: true });
+      if (!options.keepFocus) $("viewport").focus({ preventScroll: true });
     }
   }
 }
@@ -892,7 +1673,7 @@ function requestThumbnails() {
     const label = document.createElement('span');
     label.textContent = `Page ${i + 1}`;
     button.append(preview, label);
-    button.onclick = () => void navigatePage(i);
+    button.onclick = () => { afterSidebarChoice(); void navigatePage(i); };
     $("pageList").firstChild.append(button);
     p.button = button;
   }
@@ -999,7 +1780,9 @@ function beginDrag(e, direction, originY, capture = e.currentTarget) {
   const released = new Promise(resolve => { release = resolve; });
   const bounds = $("pages").getBoundingClientRect();
   drag = { startX: e.clientX, startY: e.clientY, startedAt: performance.now(), moved: false, direction, pointerId: e.pointerId, sensitivity: dragSensitivity,
-    travel: (state.layout === 'spread' ? 2 : 1) * parseFloat($("pages").style.getPropertyValue('--page-width')),
+    // A finger cannot travel farther than the screen, however wide the page is.
+    travel: Math.min(e.pointerType === 'touch' ? $("viewport").clientWidth : Infinity,
+      (state.layout === 'spread' ? 2 : 1) * parseFloat($("pages").style.getPropertyValue('--page-width'))),
     pageTop: bounds.top, height: bounds.height, originY, y: originY,
     corner: originY < .5 ? 'top' : 'bottom',
     tapToTurn: capture === $("turnHandle") || Boolean(e.target.closest('.page-turn-edge')),
@@ -1017,6 +1800,9 @@ $("pages").addEventListener('pointerdown', e => {
   if (originY < 0 || originY > 1) return;
   if (edge) {
     beginDrag(e, Number(edge.dataset.turnDirection), originY);
+  } else if (leaf && e.pointerType === 'touch' && e.isPrimary && $("pages").classList.contains('swipe')
+    && !state.pending && !state.navigating && state.ready) {
+    pendingDrag = { event: e, direction: 1, originY, eitherWay: true };
   } else if (leaf && e.pointerType === 'mouse' && e.button === 0 && !state.pending && !state.navigating && state.ready) {
     // Delay page-body grabs so ordinary word clicks keep their reading behavior.
     const leafBounds = leaf.getBoundingClientRect();
@@ -1077,6 +1863,8 @@ function moveDrag(e) {
 }
 function releaseDrag(e) {
   if (!drag || e.pointerId !== drag.pointerId) return;
+  // Touch starts out captured by the text under the finger; handing it over is not a release.
+  if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return;
   const tap = drag.tapToTurn && !drag.moved && performance.now() - drag.startedAt < 450;
   drag.commit = e.type === 'pointerup' && (drag.progress > 0.10 || tap);
   drag.release();
@@ -1090,15 +1878,41 @@ for (const element of [$("turnHandle"), $("pages")]) {
 }
 $("turnHandle").onclick = e => { if (e.detail === 0) void navigatePage(pageTarget(1)); };
 
+function documentOptions() {
+  return {
+    cMapUrl: "./vendor/cmaps/",
+    cMapPacked: true,
+    standardFontDataUrl: "./vendor/standard_fonts/",
+    wasmUrl: "./vendor/wasm/",
+    isEvalSupported: false,
+  };
+}
+/** Marks Margin saved into this PDF, with a copy of the file that no longer draws them. */
+async function liftMarks(pdf) {
+  try {
+    const { info } = await pdf.getMetadata();
+    state.signed = Boolean(info.IsSignaturesPresent);
+    const saveId = info.Custom?.get?.('MarginReader') ?? info.Custom?.MarginReader;
+    if (typeof saveId !== 'string') return null;
+    const { extractMarks } = await import('./pdf-marks.js');
+    return { saveId, ...await extractMarks(await pdf.getData()) };
+  } catch {
+    toast('Marks saved in this PDF are shown, but could not be made editable.');
+    return null;
+  }
+}
 async function openPDF(file, metadata = {}) {
   if (!file) return;
   if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
     toast("Please choose a PDF file.");
     return;
   }
+  closeMarkMenu();
+  ask.close();
   save();
   const generation = ++state.generation;
   state.ready = false;
+  resetSearch();
   cancelPendingDrag();
   if (drag) { drag.commit = false; drag.release(); drag = null; }
   book.clear();
@@ -1111,7 +1925,9 @@ async function openPDF(file, metadata = {}) {
     words: [],
     sentences: [],
     marks: [],
+    history: [],
     redo: [],
+    base: null, dirty: false, handle: null, stamp: null, recentId: null, signed: false, textBox: null,
     pending: null,
     index: 0,
     key: null,
@@ -1123,7 +1939,8 @@ async function openPDF(file, metadata = {}) {
   $("welcome").hidden = true;
   $("reader").hidden = false;
   document.body.classList.add('reading');
-  $("readerToolbar").append($("headerActions"));
+  arrangeControls();
+  closeMore();
   $("pages").replaceChildren();
   $("viewport").scrollTop = 0;
   $("pageList").replaceChildren();
@@ -1136,23 +1953,33 @@ async function openPDF(file, metadata = {}) {
   try {
     const data = new Uint8Array(await file.arrayBuffer());
     if (generation !== state.generation) return;
-    state.task = pdfjs.getDocument({
-      data,
-      cMapUrl: "./vendor/cmaps/",
-      cMapPacked: true,
-      standardFontDataUrl: "./vendor/standard_fonts/",
-      wasmUrl: "./vendor/wasm/",
-      isEvalSupported: false,
-    });
+    state.task = pdfjs.getDocument({ ...documentOptions(), data });
     state.task.onPassword = (update, reason) =>
       askPassword(update, reason, generation);
-    const pdf = await state.task.promise;
+    let pdf = await state.task.promise;
     if (generation !== state.generation) return;
+    const embedded = await liftMarks(pdf);
+    if (generation !== state.generation) return;
+    if (embedded) {
+      await state.task.destroy();
+      if (generation !== state.generation) return;
+      state.task = pdfjs.getDocument({ ...documentOptions(), data: embedded.bytes });
+      pdf = await state.task.promise;
+      if (generation !== state.generation) return;
+    }
+    state.handle = metadata.handle || null;
+    state.stamp = { size: file.size, lastModified: file.lastModified };
     state.pdf = pdf;
     state.pages = Array.from({ length: pdf.numPages }, (_, i) => ({ number: i + 1, wordIds: [], words: [] }));
     state.key = `margin:v2:${pdf.fingerprints[0]}`;
     $("pageCount").textContent = pdf.numPages;
-    restore();
+    images.forget();
+    for (const image of embedded?.images || [])
+      if (IMAGE_TYPES.includes(image.type)) await images.put(image.id, new Blob([image.bytes], { type: image.type }), state.key);
+    if (generation !== state.generation) return;
+    restore(embedded);
+    void images.sweep(state.key, new Set(state.marks.flatMap(m => (m.images || []).map(i => i.id))));
+    renderMarks();
     state.current = state.restorePosition?.page ?? 0;
     buildPageList();
     state.desired = new Set(cacheWindow(state.current));
@@ -1167,6 +1994,7 @@ async function openPDF(file, metadata = {}) {
     $("fileInfo").textContent = summary;
     // Browser storage can be slow or stuck. Reading never waits for it.
     recentFiles.remember(file, metadata)
+      .then(id => { if (generation === state.generation) state.recentId = id; })
       .catch(() => {
         if (generation === state.generation)
           toast('This PDF opened, but could not be saved to Recents. Browser storage may be unavailable or full.');
@@ -1188,7 +2016,17 @@ async function openPDF(file, metadata = {}) {
     );
   }
 }
-$("openButton").onclick = $("dropZone").onclick = () => $("fileInput").click();
+// A file handle (Chrome, Edge, Brave) lets Save update the original in place.
+async function chooseFile() {
+  if (!window.showOpenFilePicker) { $("fileInput").click(); return; }
+  try {
+    const [handle] = await window.showOpenFilePicker({ types: [{ description: 'PDF documents', accept: { 'application/pdf': ['.pdf'] } }] });
+    await openPDF(await handle.getFile(), { handle });
+  } catch (error) {
+    if (error.name !== 'AbortError') $("fileInput").click();
+  }
+}
+$("openButton").onclick = $("dropZone").onclick = () => void chooseFile();
 $("fileInput").onchange = (e) => {
   void openPDF(e.target.files[0]);
   e.target.value = "";
@@ -1242,7 +2080,19 @@ window.addEventListener("resize", () => {
   layoutPages();
   requestThumbnails();
 });
-window.addEventListener("pagehide", save);
+window.addEventListener("pagehide", () => { ask.flush(); save(); });
+// Search and save also work while typing in a field.
+document.addEventListener("keydown", (e) => {
+  if (!state.ready || document.querySelector("dialog[open]")) return;
+  const key = e.key.toLowerCase();
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && key === 'f') {
+    e.preventDefault();
+    openSearch();
+  } else if (e.metaKey && !e.ctrlKey && key === 's' && e.target.matches('input,textarea,select')) {
+    e.preventDefault();
+    if (!e.repeat) void saveToPDF();
+  }
+});
 document.addEventListener("keydown", (e) => {
   if (
     document.querySelector("dialog[open]") ||
@@ -1251,6 +2101,16 @@ document.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
+  if ((e.metaKey && !e.ctrlKey && key === 's') || (e.ctrlKey && e.shiftKey && key === 's')) {
+    e.preventDefault();
+    if (!e.repeat) void saveToPDF();
+    return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && ['n', 'q'].includes(key)) {
+    e.preventDefault();
+    if (!e.repeat) noteHere(key === 'q');
+    return;
+  }
   if (['pagedown', 'pageup'].includes(key)) {
     e.preventDefault();
     void navigatePage(pageTarget(key === 'pagedown' ? 1 : -1));
@@ -1269,6 +2129,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (key === "escape") {
+    closeMarkMenu();
     state.pending = null;
     paint();
     updatePosition();
@@ -1300,7 +2161,16 @@ document.addEventListener("keydown", (e) => {
     else setIndex(next);
   }
 });
+const draggingImages = transfer => {
+  const files = [...transfer.items].filter(item => item.kind === 'file');
+  return files.length > 0 && files.every(item => item.type.startsWith('image/'));
+};
 document.addEventListener("dragenter", (e) => {
+  if (draggingImages(e.dataTransfer)) {
+    e.preventDefault();
+    $("askPanel").classList.toggle('dropping', Boolean(ask.id));
+    return;
+  }
   if (e.dataTransfer.types.includes("Files")) {
     e.preventDefault();
     dragDepth++;
@@ -1315,21 +2185,32 @@ document.addEventListener("dragover", (e) => {
 });
 document.addEventListener("dragleave", (e) => {
   e.preventDefault();
+  if (!e.relatedTarget) $("askPanel").classList.remove('dropping');
   if (--dragDepth <= 0) {
     dragDepth = 0;
     $("dropOverlay").hidden = true;
   }
 });
-document.addEventListener("drop", (e) => {
+document.addEventListener("drop", async (e) => {
   e.preventDefault();
   dragDepth = 0;
   $("dropOverlay").hidden = true;
+  $("askPanel").classList.remove('dropping');
   const files = [...e.dataTransfer.files];
+  if (files.length && files.every(f => f.type.startsWith('image/'))) {
+    if (ask.id) void ask.addFiles(files);
+    else toast('Open a question first, then drop images into its answer.');
+    return;
+  }
   if (files.length > 1)
     toast("Opening the first PDF. Open one document at a time.");
-  void openPDF(
-    files.find((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf") ||
-      files[0],
-  );
+  const index = Math.max(0, files.findIndex((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf"));
+  // Must be requested before the event ends; only real file drops provide one.
+  const item = [...e.dataTransfer.items].filter(i => i.kind === 'file')[index];
+  const pending = item?.getAsFileSystemHandle?.();
+  const handle = pending ? await Promise.race([pending.catch(() => null), new Promise(r => setTimeout(r, 800, null))]) : null;
+  void openPDF(files[index], handle?.kind === 'file' ? { handle } : {});
 });
+renderResults();
+renderMarks();
 updateControls();

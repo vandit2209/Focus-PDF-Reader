@@ -28,7 +28,10 @@ Drop a PDF anywhere on the window, choose **Open PDF**, or try the built-in samp
 | Start / finish highlighting | **Control + H** |
 | Start / finish a blue underline | **Control + U** |
 | Cancel the unfinished mark | Escape |
-| Undo / redo an annotation | Control or Command + Z / Shift + Z |
+| Note / question on the focused sentence | **N** / **Q** |
+| Search the document | Control or Command + F |
+| Save marks into the PDF | Command + S, or Control + Shift + S |
+| Undo / redo any change to marks | Control or Command + Z / Shift + Z |
 
 After starting a mark, use the arrow keys, hover over text, or click another word to move its endpoint. Press the same shortcut again to finish. The toolbar buttons work too. Highlights fill the spaces between selected words on each line. Sentence focus and highlights also cover the height of math scripts and fractions, with separate bands for multiline equations. Existing saved highlights adopt this continuous appearance when reopened. Selecting the same word at both ends marks that word. Reverse ranges and cross-page ranges work. Sentence mode expands both endpoints to complete sentences. Switching the marking tool starts a new preview from the current focus.
 
@@ -38,7 +41,17 @@ Choose red, blue, green, or yellow before or during a preview. The pale blue rea
 
 Use **Recents** in the top bar to search and reopen your last 10 successfully opened PDFs. Each row shows the filename first and its location underneath. The newest file appears first; reopening a recent moves it to the top, and opening an eleventh removes the oldest copy. Search matches names and locations. Copies are stored locally in IndexedDB and survive closing the app or browser at the same local address. Clearing browser site data removes this library. Browsers do not expose the original absolute path of files selected or dropped from your computer; when no relative path is available, the location reads “On this device · saved in this browser.” Recent entries reopen the saved copy, so reopen the original through **Open PDF** to pick up external edits. Failed PDFs are not added, and storage failures show a notice without preventing reading.
 
-Annotations and the reading position are saved in this browser's local storage, keyed to the PDF fingerprint. Reopen the same PDF in the same browser and at the same local address to restore them. Clearing browser data removes saved marks. Storage errors show a notice. The PDF itself remains unchanged: this version does **not** embed or export annotations into a PDF.
+Marks and the reading position are kept in this browser as you work, keyed to the PDF fingerprint. An orange dot on **Save** means some marks are not in the open PDF file yet. Storage errors show a notice.
+
+**Save** writes marks into the PDF as standard Highlight and Underline annotations with comments, so Preview, Acrobat and browsers show them. In Chrome, Edge and Brave a PDF chosen through **Open PDF** (or dropped) is updated in place after the browser asks permission; otherwise a “(marked)” copy is saved. The result is read back and checked before anything is written. A file that changed outside Margin, or is digitally signed, is never overwritten, and password-protected PDFs are not rewritten. Page content is not modified.
+
+Each saved annotation carries a private Margin record. On reopening, in any browser, Margin lifts its own annotations out of the in-memory copy and shows them as editable marks, so they can still be undone, recolored or removed; saving again replaces rather than duplicates them. Annotations made by other apps are left alone. Comments edited or marks deleted in another viewer are respected. When a file was saved elsewhere, its marks win, plus any marks in this browser that were never saved to a file.
+
+Click a mark to recolor it, add a note, turn it into a question, or remove it. **Note** (N) and Q attach to the whole sentence, even in word mode. The sidebar’s **Review** tab lists every mark, filtered by notes, questions or open questions; choosing one returns to its sentence, and questions can be ticked as answered. **Export notes** writes Markdown, or one self-contained web page when answers contain images.
+
+A question or note is underlined and bracketed over exactly its sentence, with a numbered badge (Q1, N1) beside that sentence’s own column: right, else left, else a small tab on its first word. Hovering the badge emphasizes the sentence. Questions open in a resizable panel beside the page with a question, a written answer and up to 40 images added by paste, drop or file. Images zoom about the cursor (scroll, pinch, +/−), move by dragging, and open full screen. They are stored in this browser’s IndexedDB as PNG or JPEG (at most 4000 pixels a side) and, on Save, inside the PDF: other apps see the question and answer as a comment, and Margin restores the images. Images make the PDF larger by their own size. **Search** reads the text of every page, ignoring case and accents and joining words hyphenated across lines; Enter and Shift + Enter step through matches.
+
+On a phone-sized window the occasional controls move into **⋯**, the sidebar becomes a drawer, Auto fit crops blank side margins so the text fills the screen, and horizontal swipes turn pages.
 
 PDF.js renders the original page, including embedded fonts, equations, fractions, superscripts, and subscripts. Focus/mark geometry comes from its text layer using browser character ranges, so the app does not retype or reflow equations. The first page becomes readable before neighboring pages finish preparing. At most five full pages (canvas and selectable text) are retained around the reading position. A separate window of low-resolution sidebar previews, just enough to fill the sidebar, follows sidebar scrolling. Pages are redrawn off screen and swapped in when complete, so zooming and resizing never show an empty page; hidden neighbors use a smaller memory budget, and a failed render is retried at lower resolution. Opening a document never waits for Recents storage. Distant jumps load their destination window directly; pages outside these windows are released. The local PDF file itself is still read into memory for PDF.js.
 
@@ -50,6 +63,10 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `dist/styles.css`: appearance and responsive layout.
 - `dist/book-layout.css`: page geometry and turn edges.
 - `dist/app.js`: PDF loading, rendering, geometry, input, annotation storage.
+- `dist/pdf-marks.js`: marks to and from PDF annotations (pdf-lib, loaded only when needed).
+- `dist/marker-layout.js`: badge placement beside a sentence.
+- `dist/ask-panel.js`, `dist/image-viewer.js`, `dist/pan-zoom.js`, `dist/image-store.js`: question panel, image viewing and storage.
+- `dist/search.js`: text normalization, matching, and mapping back to PDF text.
 - `dist/page-window.js`: bounded cache neighborhoods and document-position ordering.
 - `dist/book-turn.js`: curved paper mesh, PDF/annotation textures, soft shadows, software fallback, and drag/settle lifecycle.
 - `dist/paper-curl.js`: length-preserving paper bend and projection math.
@@ -60,7 +77,7 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 
 Highlight colors are collected in the `palette` constant in `app.js`; the matching swatches are in HTML/CSS. This is the extension point for a future color picker. Adding arbitrary colors will also require adapting stored-color validation.
 
-PDF rendering follows [PDF.js's official examples](https://mozilla.github.io/pdf.js/examples/). PDF.js is Apache-2.0 licensed; its license and font licenses are included under `dist/vendor`.
+PDF rendering follows [PDF.js's official examples](https://mozilla.github.io/pdf.js/examples/). PDF.js is Apache-2.0 licensed; its license and font licenses are included under `dist/vendor`. pdf-lib is MIT licensed; its license is there too.
 
 ## Development and checks
 

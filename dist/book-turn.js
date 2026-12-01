@@ -65,7 +65,7 @@ function snapshot(page, width, height, ratio, alignRight = false) {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(page.canvas, left, 0, Math.round(pageWidth * ratio), Math.round(pageHeight * ratio));
   ctx.setTransform(ratio, 0, 0, ratio, left, 0);
-  for (const mark of page.marks?.children || []) {
+  for (const mark of [...(page.marks?.children || []), ...(page.flags?.children || [])]) {
     const style = getComputedStyle(mark);
     const x = parseFloat(mark.style.left) / 100 * pageWidth;
     const y = parseFloat(mark.style.top) / 100 * pageHeight;
@@ -73,7 +73,14 @@ function snapshot(page, width, height, ratio, alignRight = false) {
     const h = parseFloat(mark.style.height) / 100 * pageHeight;
     ctx.globalAlpha = Number(style.opacity);
     ctx.globalCompositeOperation = 'multiply';
-    if (mark.classList.contains('underline')) {
+    if (mark.classList.contains('note-flag')) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = style.backgroundColor;
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `600 ${h * .68}px ${style.fontFamily}`;
+      ctx.fillText(mark.textContent, x + w / 2, y + h * .54);
+    } else if (mark.classList.contains('underline')) {
       ctx.fillStyle = style.borderBottomColor;
       ctx.fillRect(x, y + h - 2 * page.scale, w, 2 * page.scale);
     } else {

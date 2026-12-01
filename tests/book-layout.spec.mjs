@@ -10,12 +10,19 @@ test.beforeAll(async () => {
   }
   fixture = Buffer.from(await pdf.save());
 });
+// On phones the occasional controls live in a sheet.
+async function inMore(page, action) {
+  const more = page.locator('#moreButton'), sheet = await more.isVisible();
+  if (sheet) await more.click();
+  await action();
+  if (sheet) await more.click();
+}
 async function open(page, reduced = true) {
   if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('http://127.0.0.1:4173');
   await page.locator('#fileInput').setInputFiles({ name: 'spreads.pdf', mimeType: 'application/pdf', buffer: fixture });
   await expect(page.locator('#fileInfo')).toContainText('saved locally');
-  await page.locator('#bookLayout').selectOption('spread');
+  await inMore(page, () => page.locator('#bookLayout').selectOption('spread'));
   await expect(page.locator('.visible-page[data-loaded=true]')).toHaveCount(2);
 }
 async function focused(page, number) {
@@ -107,9 +114,9 @@ test('both-side layout fits on a narrow screen and retains zoom', async ({ page 
   const left = await page.locator('.visible-page.left-page').boundingBox();
   const right = await page.locator('.visible-page.right-page').boundingBox();
   expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
-  await page.locator('#zoomIn').click();
+  await inMore(page, () => page.locator('#zoomIn').click());
   expect((await page.locator('#pages').boundingBox()).width).toBeGreaterThan(bounds.width);
-  await page.locator('#zoomLabel').click();
+  await inMore(page, () => page.locator('#zoomLabel').click());
   expect((await page.locator('#pages').boundingBox()).width).toBeCloseTo(bounds.width, 0);
 });
 test('paper edges drag in both directions, cancel safely and keep the underlying spread correct', async ({ page }) => {

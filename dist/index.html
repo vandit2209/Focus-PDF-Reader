@@ -83,40 +83,104 @@
         <div class="document-title">
           <strong id="fileName"></strong><small id="fileInfo"></small>
         </div>
-        <div class="tool-group focus-control" aria-label="Reading focus">
+        <button id="searchButton" class="tool-button" aria-label="Search this document" title="Search (Ctrl/Cmd+F)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg> <span>Search</span></button>
+        <div id="focusControl" class="tool-group focus-control" aria-label="Reading focus">
           <button id="wordMode" class="segmented active" aria-pressed="true">Word</button
           ><button id="sentenceMode" class="segmented" aria-pressed="false">Sentence</button>
         </div>
-        <div class="tool-group">
-          <button id="highlightButton" class="tool-button" title="Start or finish highlight (Ctrl+H)">▰ <span>Highlight</span></button>
+        <div id="markTools" class="tool-group">
+          <button id="highlightButton" class="tool-button" aria-label="Highlight" title="Start or finish highlight (Ctrl+H)">▰ <span>Highlight</span></button>
           <div id="colors" class="colors" aria-label="Highlight color">
             <button data-color="yellow" class="swatch yellow active" aria-label="Yellow highlight" aria-pressed="true"></button
             ><button data-color="green" class="swatch green" aria-label="Green highlight" aria-pressed="false"></button
             ><button data-color="blue" class="swatch blue" aria-label="Blue highlight" aria-pressed="false"></button
             ><button data-color="red" class="swatch red" aria-label="Red highlight" aria-pressed="false"></button>
           </div>
-          <button id="underlineButton" class="tool-button" title="Start or finish underline (Ctrl+U)"><u>U</u><span>Underline</span></button>
+          <button id="underlineButton" class="tool-button" aria-label="Underline" title="Start or finish underline (Ctrl+U)"><u>U</u><span>Underline</span></button>
+          <button id="noteButton" class="tool-button" aria-label="Note" title="Note this sentence (N), or ask a question about it (Q)">✎ <span>Note</span></button>
           <button id="undoButton" class="icon-button" aria-label="Undo annotation" title="Undo (Ctrl/Cmd+Z)">↶</button>
         </div>
+        <button id="saveButton" class="tool-button" title="Save marks and notes into the PDF (Cmd+S or Ctrl+Shift+S)">⤓ <span>Save</span><i id="unsavedDot" hidden title="Some marks are not in this PDF file yet"></i></button>
+        <button id="moreButton" class="icon-button" aria-label="More controls" aria-expanded="false" aria-controls="morePanel">⋯</button>
       </div>
+      <div id="morePanel" aria-label="More controls" hidden></div>
       <div class="reader-body">
-        <aside id="documentSidebar" class="page-sidebar">
-          <div class="sidebar-title">DOCUMENT <span id="pageCount"></span></div>
-          <nav id="pageList" aria-label="Document pages"></nav>
+        <aside id="documentSidebar" class="page-sidebar" data-tab="pages">
+          <div class="sidebar-tabs" role="tablist" aria-label="Sidebar">
+            <button id="pagesTab" role="tab" data-tab="pages" aria-controls="pagesPanel" aria-selected="true">Pages <span id="pageCount"></span></button
+            ><button id="marksTab" role="tab" data-tab="marks" aria-controls="marksPanel" aria-selected="false">Review</button
+            ><button id="searchTab" role="tab" data-tab="search" aria-controls="searchPanel" aria-selected="false">Search</button>
+          </div>
+          <div id="pagesPanel" class="sidebar-panel" role="tabpanel" aria-labelledby="pagesTab">
+            <nav id="pageList" aria-label="Document pages"></nav>
+          </div>
+          <div id="marksPanel" class="sidebar-panel" role="tabpanel" aria-labelledby="marksTab" hidden>
+            <div id="markFilters" class="mark-filters" aria-label="Show">
+              <button data-filter="all" aria-pressed="true">All <span></span></button
+              ><button data-filter="notes" aria-pressed="false">Notes <span></span></button
+              ><button data-filter="questions" aria-pressed="false">Questions <span></span></button
+              ><button data-filter="open" aria-pressed="false">Open <span></span></button>
+            </div>
+            <p id="marksEmpty"></p>
+            <ul id="markList" aria-label="Marks and notes"></ul>
+            <button id="exportButton" class="button">Export notes</button>
+          </div>
+          <div id="searchPanel" class="sidebar-panel" role="tabpanel" aria-labelledby="searchTab" hidden>
+            <div class="search-row">
+              <input id="searchInput" type="search" placeholder="Search this document" aria-label="Search this document" autocomplete="off" spellcheck="false" />
+              <button id="searchPrevious" class="icon-button" aria-label="Previous match" title="Previous match (Shift+Enter)">↑</button
+              ><button id="searchNext" class="icon-button" aria-label="Next match" title="Next match (Enter)">↓</button>
+            </div>
+            <p id="searchStatus" role="status" aria-live="polite"></p>
+            <ul id="searchResults" aria-label="Search results"></ul>
+          </div>
         </aside>
         <div id="viewport" tabindex="0" aria-label="PDF pages. Use arrow keys to move reading focus.">
           <div id="pages"></div>
         </div>
+        <div id="askResize" role="separator" aria-orientation="vertical" aria-label="Resize question panel" tabindex="0" hidden></div>
+        <aside id="askPanel" aria-label="Question" hidden>
+          <header class="ask-header">
+            <span id="askTitle" class="ask-badge">Q1</span><small id="askWhere"></small>
+            <button id="askPrevious" class="icon-button" aria-label="Previous question">‹</button
+            ><button id="askNext" class="icon-button" aria-label="Next question">›</button
+            ><button id="askClose" class="icon-button" aria-label="Close question panel">×</button>
+          </header>
+          <button id="askExcerpt" title="Go to this sentence"></button>
+          <label for="askQuestion">Question</label>
+          <textarea id="askQuestion" rows="2" placeholder="What do you want to find out?"></textarea>
+          <label for="askAnswer">Answer</label>
+          <textarea id="askAnswer" rows="6" placeholder="Write an answer. Paste or drop images here too."></textarea>
+          <div class="ask-images">
+            <div id="answerThumbs" aria-label="Answer images"></div>
+            <button id="addImage" class="button">＋ Image</button>
+            <input id="imageInput" type="file" accept="image/*" multiple hidden />
+          </div>
+          <div id="answerViewer" class="image-viewer" tabindex="0" aria-label="Answer image. Drag to move, scroll to zoom." hidden>
+            <p id="imageMissing" hidden>This image is no longer stored in this browser.</p>
+          </div>
+          <div id="viewerBar" class="viewer-bar" hidden>
+            <button id="viewerOut" class="icon-button" aria-label="Zoom image out">−</button
+            ><button id="viewerZoom" class="zoom-label" title="Fit image">100%</button
+            ><button id="viewerIn" class="icon-button" aria-label="Zoom image in">+</button>
+            <span>Drag to move · scroll to zoom</span>
+            <button id="viewerLarge" class="tool-button">⤢ Full screen</button>
+          </div>
+          <footer class="ask-footer">
+            <label class="answer-check"><input id="askAnswered" type="checkbox" />Answered</label>
+            <button id="askRemove" class="tool-button">Remove question</button>
+          </footer>
+        </aside>
       </div>
       <div class="statusbar">
         <span id="status" role="status" aria-live="polite">Click a word to begin.</span>
-        <div class="page-navigation" aria-label="Page navigation">
+        <div id="pageNavigation" class="page-navigation" aria-label="Page navigation">
           <button id="previousPage" class="icon-button" aria-label="Previous page" title="Previous page (Page Up)">←</button>
           <input id="pageNumber" type="number" min="1" value="1" aria-label="Go to page" title="Go to page" />
           <button id="nextPage" class="icon-button" aria-label="Next page" title="Next page (Page Down)">→</button>
           <span id="position">Page 1</span>
         </div>
-        <div class="view-controls">
+        <div id="viewControls" class="view-controls">
           <span id="annotationCount">0 marks</span>
           <select id="bookLayout" class="compact-select" aria-label="Book content layout" title="Show one page, or two facing pages"><option value="single">One side</option><option value="spread">Both sides</option></select>
           <div class="zoom-controls">
@@ -130,12 +194,40 @@
         </div>
       </div>
     </section>
+    <div id="markMenu" role="dialog" aria-label="Edit mark" hidden>
+      <div class="mark-menu-row">
+        <div id="markColors" class="colors" aria-label="Mark color">
+          <button data-mark-color="yellow" class="swatch yellow" aria-label="Make yellow"></button
+          ><button data-mark-color="green" class="swatch green" aria-label="Make green"></button
+          ><button data-mark-color="blue" class="swatch blue" aria-label="Make blue"></button
+          ><button data-mark-color="red" class="swatch red" aria-label="Make red"></button>
+        </div>
+        <button id="removeMark" class="tool-button">Remove</button>
+        <button id="closeMarkMenu" class="icon-button" aria-label="Close">×</button>
+      </div>
+      <div class="mark-menu-row">
+        <button id="questionToggle" class="tool-button">? Make it a question</button>
+      </div>
+      <textarea id="markNote" rows="3" placeholder="Add a note…" aria-label="Note"></textarea>
+    </div>
     <div id="dropOverlay" hidden>
       <div>
         Drop your PDF to open it<span>Your files stay on this device.</span>
       </div>
     </div>
     <div id="toast" role="status" hidden></div>
+    <dialog id="imageDialog" aria-label="Answer image, full screen">
+      <div class="large-bar">
+        <span id="largeTitle"></span>
+        <button id="largePrevious" class="icon-button" aria-label="Previous image">‹</button
+        ><button id="largeNext" class="icon-button" aria-label="Next image">›</button
+        ><button id="largeOut" class="icon-button" aria-label="Zoom out image">−</button
+        ><button id="largeZoom" class="zoom-label" title="Fit image">100%</button
+        ><button id="largeIn" class="icon-button" aria-label="Zoom in image">+</button
+        ><button id="largeClose" class="icon-button" aria-label="Close full screen image">×</button>
+      </div>
+      <div id="largeViewer" class="image-viewer" tabindex="0" aria-label="Image. Drag to move, scroll to zoom."></div>
+    </dialog>
     <dialog id="recentsDialog" aria-labelledby="recentsTitle">
       <button id="closeRecents" class="icon-button close-dialog" aria-label="Close recent files">×</button>
       <span class="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
@@ -166,6 +258,12 @@
         <dd><kbd>ctrl</kbd> + <kbd>H</kbd></dd>
         <dt>Start / finish underline</dt>
         <dd><kbd>ctrl</kbd> + <kbd>U</kbd></dd>
+        <dt>Note / question on this sentence</dt>
+        <dd><kbd>N</kbd> / <kbd>Q</kbd></dd>
+        <dt>Search the document</dt>
+        <dd><kbd>⌘ / ctrl</kbd> + <kbd>F</kbd></dd>
+        <dt>Save marks into the PDF</dt>
+        <dd><kbd>⌘S</kbd> or <kbd>ctrl ⇧ S</kbd></dd>
         <dt>Cancel an unfinished mark</dt>
         <dd><kbd>esc</kbd></dd>
         <dt>Undo / redo a mark</dt>
@@ -183,8 +281,11 @@
         you need to move.
       </p>
       <p>
-        On Mac, use the <strong>Control</strong> key for H, S, and U. Marks are
-        remembered in this browser; the original PDF is unchanged.
+        On Mac, use the <strong>Control</strong> key for H, S, and U. Click a mark
+        to recolor, note or remove it. A question opens a panel
+        beside the page for a written answer and images. Marks are remembered in this browser;
+        <strong>Save</strong> writes them into the PDF, where other apps can see
+        them and Margin can still undo or remove them later.
       </p>
     </dialog>
     <dialog id="passwordDialog">
