@@ -3,8 +3,8 @@
 export const IMAGE_TYPES = ['image/png', 'image/jpeg'];
 const MAX_SIDE = 4000, MAX_BYTES = 12e6;
 
-export function createImageStore({ newId, onMemoryOnly }) {
-  const memory = new Map(), urls = new Map();
+export function createImageStore({ newId, onMemoryOnly, library = async () => null }) {
+  const memory = new Map(), urls = new Map(), kept = new Set();
   let database, warned = false;
   function connect() {
     return database ??= new Promise((resolve, reject) => {
@@ -27,6 +27,11 @@ export function createImageStore({ newId, onMemoryOnly }) {
   }
   async function put(id, blob, document) {
     memory.set(id, blob);
+    kept.add(id);
+    try {
+      const disk = await library();
+      if (disk) { await disk.putImage(id, blob); return; }
+    } catch { /* The server stopped; the browser can hold it for now. */ }
     try {
       // Plain bytes rather than a Blob: some private windows cannot store Blobs.
       const bytes = await blob.arrayBuffer();
@@ -38,6 +43,10 @@ export function createImageStore({ newId, onMemoryOnly }) {
   }
   async function get(id) {
     if (memory.has(id)) return memory.get(id);
+    try {
+      const blob = await (await library())?.getImage(id);
+      if (blob) { memory.set(id, blob); return blob; }
+    } catch { /* Not on disk; it may be in this browser. */ }
     try {
       const record = await run('readonly', store => store.get(id));
       if (record) memory.set(id, new Blob([record.bytes], { type: record.type }));
@@ -52,6 +61,10 @@ export function createImageStore({ newId, onMemoryOnly }) {
   }
   return {
     get, put,
+    /** Keep in memory only: these bytes are already inside the open PDF. */
+    hold(id, blob) { memory.set(id, blob); },
+    /** Make sure images that unsaved marks rely on outlive this page. */
+    keep(ids, document) { for (const id of ids) if (memory.has(id) && !kept.has(id)) void put(id, memory.get(id), document); },
     /** Normalize to PNG or JPEG of a sensible size, so every PDF can carry it. */
     async add(file, document) {
       const image = await decode(file);
@@ -86,6 +99,7 @@ export function createImageStore({ newId, onMemoryOnly }) {
       for (const url of urls.values()) URL.revokeObjectURL(url);
       urls.clear();
       memory.clear();
+      kept.clear();
     },
     /** Drop old images of this document that nothing refers to any more. */
     async sweep(document, used) {

@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import path from "node:path";
 import { existsSync } from "node:fs";
-const url = "http://127.0.0.1:4173";
+const url = "http://127.0.0.1:4273";
 const sample = path.resolve("dist/sample.pdf");
 async function open(page) {
   await page.goto(url);

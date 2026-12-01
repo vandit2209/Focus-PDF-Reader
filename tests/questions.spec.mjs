@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-const url = 'http://127.0.0.1:4173';
+const url = 'http://127.0.0.1:4273';
 let fixture, edgeToEdge;
 test.beforeAll(async () => {
   const make = async draw => { const pdf = await PDFDocument.create(); const font = await pdf.embedFont(StandardFonts.TimesRoman);

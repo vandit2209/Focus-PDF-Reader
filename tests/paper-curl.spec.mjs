@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 test.use({ viewport: { width: 1440, height: 1200 } });
 async function open(page) {
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   await page.locator('#fileInput').setInputFiles('dist/sample.pdf');
   await expect(page.locator('#fileInfo')).toContainText('saved locally');
   await expect(page.locator('.pdf-page[data-loaded=true]')).toHaveCount(3);
@@ -123,7 +123,7 @@ test('mixed-width reverse content meets the resting page without a horizontal ju
     p.drawText(`PAGE ${i}`, { x: 40, y: 700, font, size: 24 });
     if (i === 3) p.drawRectangle({ x: 40, y: 640, width: 90, height: 35, color: rgb(1, 0, 0) });
   }
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   await page.locator('#fileInput').setInputFiles({ name: 'mixed-width.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) });
   await expect(page.locator('#fileInfo')).toContainText('saved locally');
   await page.locator('#bookLayout').selectOption('spread');

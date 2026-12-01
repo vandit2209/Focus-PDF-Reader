@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test.use({ deviceScaleFactor: 3 });
 
 async function prepare(page, { software = false, limited = false, blank = false } = {}) {
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   return page.evaluate(async ({ software, limited, blank }) => {
     const original = HTMLCanvasElement.prototype.getContext;
     const uploads = [];

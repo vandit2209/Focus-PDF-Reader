@@ -1,0 +1,18 @@
+The jump idea: "Peek"
+Like keeping a finger in a book: you hold a reference, look, and let go.
+
+Hold "[13]" or "Figure 2", or press R for the reference in your current sentence.
+The page lifts and half-turns. The target page appears underneath, scrolled to the exact figure or citation and highlighted, while your sentence stays visible on the other half.
+Let go and the page falls back with your focus on the same word. Drag further to stay there, with a "← back to your sentence" tab.
+It's practical. I checked the sample paper: 95 of its 113 links are internal (76 citations, 10 tables, 4 figures), and they carry exact positions. The curl, hold-and-cancel and instant jumps already exist.
+
+Step	What you get	Effort
+1	Peek through the PDF's own links	Small to medium
+2	References without links, by matching "Fig. 2" to its caption and "[13]" to the bibliography	Medium
+3	Pin a figure beside the text while you read several pages	Medium
+4	Trail of everything you peeked at, listed in Review	Small
+The hard parts:
+
+Keeping your sentence visible: the curl must open away from it, so a sentence on the right half lifts from the left. I'd turn only as far as the figure needs.
+Far targets: going from page 4 to 11 should be one lift with a "p. 11" label, rather than flipping through seven pages.
+Ambiguous matches: show the candidates instead of guessing.

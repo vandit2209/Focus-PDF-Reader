@@ -441,6 +441,8 @@ body.reading .topbar { display: none; }
 #questionToggle { border: 1px solid var(--line); }
 .remove-entry { position: absolute; right: 2px; top: 4px; font-size: 15px; min-width: 26px; height: 26px; color: #85968c; }
 #marksEmpty, #searchStatus { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 4px 8px 10px; }
+#autoSaveRow { margin: 8px 4px 0; }
+.recent-file:disabled { opacity: .55; }
 #exportButton { margin: 8px 0 12px; padding: 8px; font-size: 12px; }
 .search-row { display: flex; gap: 2px; align-items: center; padding-bottom: 6px; }
 #searchInput { flex: 1; min-width: 0; padding: 8px; border: 1px solid #cbd9d0; border-radius: 6px; font: inherit; font-size: 13px; color: inherit; background: #fff; }

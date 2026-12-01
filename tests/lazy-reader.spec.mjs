@@ -18,7 +18,7 @@ async function openLarge(page) {
       'const content = await pdfPage.getTextContent();',
       '(window.textRequests ||= []).push(p.number); const content = await pdfPage.getTextContent();') });
   });
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   await page.locator('#fileInput').setInputFiles({ name: 'large.pdf', mimeType: 'application/pdf', buffer: fixture });
   await expect(page.locator('#fileInfo')).toContainText('saved locally');
 }

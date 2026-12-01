@@ -3,7 +3,7 @@ import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const url = 'http://127.0.0.1:4173';
+const url = 'http://127.0.0.1:4273';
 let sample;
 test.beforeAll(async () => { sample = await readFile('dist/sample.pdf'); });
 async function openFile(page, name) {

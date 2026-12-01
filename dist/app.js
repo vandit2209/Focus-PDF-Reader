@@ -9,6 +9,8 @@ import { highlightRects } from "./highlight-geometry.js";
 import { pageWindow, comparePosition } from "./page-window.js";
 import { createBookTurn } from "./book-turn.js";
 import { createRecentFiles } from "./recent-files.js";
+import { connectLibrary } from "./local-files.js";
+import { marksJob } from "./marks-client.js";
 import { placeMarker } from "./marker-layout.js";
 import { createImageStore, IMAGE_TYPES } from "./image-store.js";
 import { createAskPanel } from "./ask-panel.js";
@@ -37,8 +39,10 @@ const state = {
   history: [],
   redo: [],
   base: null, // Id of the last save this browser's marks are built on.
+  inFile: false, // The open file itself holds every mark, so nothing else has to.
   dirty: false, // Marks differ from what the open PDF file contains.
-  handle: null, stamp: null, recentId: null, saving: false, signed: false,
+  target: null, // { id, etag, location }: the file on disk, through the local server.
+  handle: null, stamp: null, recentId: null, saving: false, signed: false, locked: false, saveProblem: null,
   textBox: null,
   generation: 0,
   ready: false,
@@ -113,7 +117,26 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").hidden = true), 4800);
 }
+// The local server can read and write real files; null when it cannot.
+let library = null;
+const libraryReady = connectLibrary().then(found => {
+  library = found;
+  if (found) moveToDisk();
+  return found;
+});
+/** Records left in this browser, by an older version or an interrupted session. */
+function moveToDisk() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!/^margin:v2:[0-9a-f]{8,128}$/.test(key) || key === state.key) continue;
+      const text = localStorage.getItem(key);
+      library.putState(stateId(key), text).then(() => { if (localStorage.getItem(key) === text && key !== state.key) localStorage.removeItem(key); }).catch(() => {});
+    }
+  } catch { /* Storage is unavailable; nothing to move. */ }
+}
 const recentFiles = createRecentFiles({
+  library: () => libraryReady,
+  onOpenOnDisk: id => openFromDisk(id),
   onOpen: (file, metadata) => openPDF(file, metadata),
   onError: toast,
 });
@@ -122,24 +145,50 @@ function status(message) {
 }
 function save() {
   if (!state.key) return;
-  try {
-    localStorage.setItem(
-      state.key,
-      JSON.stringify({
-        marks: state.marks,
-        base: state.base,
-        dirty: state.dirty,
-        position: state.words[state.index]?.page === state.current
-          ? positionOf(state.words[state.index]) : { page: state.current, offset: 0 },
-        legacy: state.legacy,
-        mode: state.mode,
-      }),
-    );
-  } catch {
-    toast(
-      "Browser storage is unavailable or full. Marks will only last for this session.",
-    );
+  // Once the file on disk holds the marks, it is the only copy that matters.
+  const inFile = state.inFile && !state.dirty;
+  const record = {
+    rev: Math.max(Date.now(), (save.rev || 0) + 1),
+    ...(inFile ? { inFile } : { marks: state.marks }),
+    base: state.base,
+    dirty: state.dirty,
+    position: state.words[state.index]?.page === state.current
+      ? positionOf(state.words[state.index]) : { page: state.current, offset: 0 },
+    legacy: state.legacy,
+    mode: state.mode,
+  };
+  save.rev = record.rev;
+  const text = JSON.stringify(record);
+  // Written here at once, and cleared as soon as the disk confirms it has it.
+  try { localStorage.setItem(state.key, text); }
+  catch {
+    if (!library) toast("Browser storage is unavailable or full. Marks will only last for this session.");
   }
+  if (library) {
+    unsent.set(state.key, { text, rev: record.rev });
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(sendState, 400);
+  }
+}
+const unsent = new Map();
+let sendTimer, sending = Promise.resolve();
+const stateId = key => key.replace('margin:v2:', '');
+function sendState(closing = false) {
+  clearTimeout(sendTimer);
+  for (const [key, { text, rev }] of unsent) {
+    unsent.delete(key);
+    const send = () => library.putState(stateId(key), text, closing).then(() => {
+      try { if (JSON.parse(localStorage.getItem(key))?.rev === rev) localStorage.removeItem(key); } catch {}
+    }).catch(() => {}); // The browser's copy stays until a later send succeeds.
+    if (closing) void send(); else sending = sending.then(send);
+  }
+}
+/** The newest record of a document, whether it reached the disk or not. */
+async function loadState(key) {
+  let here = null, there = null;
+  try { here = JSON.parse(localStorage.getItem(key)); } catch { /* Stale storage must never stop reading. */ }
+  if (library) { await sending; there = await library.getState(stateId(key)).catch(() => null); }
+  return (there?.rev ?? -1) > (here?.rev ?? 0) || !here ? there : here;
 }
 const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 function positionOf(word) {
@@ -174,30 +223,31 @@ function cleanMark(m, synced) {
   return mark;
 }
 /** @param embedded marks lifted from the PDF itself: { saveId, marks } or null */
-function restore(embedded = null) {
-  let saved = null, legacy = null;
-  try {
-    saved = JSON.parse(localStorage.getItem(state.key));
-    legacy = saved?.legacy || (!saved && JSON.parse(localStorage.getItem(state.key.replace(':v2:', ':v1:'))));
-  } catch { /* Unavailable or stale storage must never stop reading. */ }
+function restore(saved, embedded = null) {
+  let legacy = null;
+  try { legacy = saved?.legacy || (!saved && JSON.parse(localStorage.getItem(state.key.replace(':v2:', ':v1:')))); }
+  catch { /* Unavailable or stale storage must never stop reading. */ }
   const local = (Array.isArray(saved?.marks) ? saved.marks : []).filter(validAnchored).map(m => cleanMark(m, m.synced === true));
+  const inFile = [...(embedded?.marks || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .filter(validAnchored).map(m => cleanMark(m, true));
   if (!embedded) {
     state.marks = local;
     state.base = typeof saved?.base === 'string' ? saved.base : null;
     state.dirty = local.length > 0; // This file does not contain them.
-  } else if (saved?.base === embedded.saveId) {
-    // This browser made that save; its later edits and removals still stand.
+  } else if (saved?.base === embedded.saveId && saved.dirty === true) {
+    // Edits and removals made after that save, but not yet written to the file.
     state.marks = local;
     state.base = embedded.saveId;
-    state.dirty = saved.dirty === true;
+    state.dirty = true;
   } else {
-    // The file was marked elsewhere. It wins, plus anything here never saved to a file.
-    const marks = embedded.marks.filter(validAnchored).map(m => cleanMark(m, true));
-    const ids = new Set(marks.map(m => m.id)), extra = local.filter(m => !m.synced && !ids.has(m.id));
-    state.marks = [...marks, ...extra];
+    // The file speaks for itself, plus anything here never saved to a file.
+    const ids = new Set(inFile.map(m => m.id));
+    const extra = saved?.base === embedded.saveId ? [] : local.filter(m => !m.synced && !ids.has(m.id));
+    state.marks = [...inFile, ...extra];
     state.base = embedded.saveId;
     state.dirty = extra.length > 0;
   }
+  state.inFile = Boolean(embedded) && !state.dirty && Boolean(state.target || state.handle);
   if (saved) state.restorePosition = validPosition(saved.position) ? saved.position : null;
   if (legacy) {
     state.legacy = { ...legacy, marks: (Array.isArray(legacy.marks) ? legacy.marks : []).filter(m =>
@@ -247,6 +297,8 @@ function updateControls() {
   document.body.classList.toggle('marking', Boolean(state.pending));
   $("saveButton").disabled = !state.ready || state.saving;
   $("unsavedDot").hidden = !state.dirty;
+  $("saveLabel").textContent = state.saving ? 'Saving…' : state.inFile && !state.dirty ? 'Saved' : 'Save';
+  $("autoSaveRow").hidden = !state.target && !state.handle;
   $("highlightButton").classList.toggle(
     "active",
     state.pending?.type === "highlight",
@@ -569,6 +621,9 @@ function apply(op, backwards) {
 }
 function marksChanged() {
   state.dirty = true;
+  askToWrite();
+  images.keep(state.marks.flatMap(m => (m.images || []).map(i => i.id)), state.key);
+  scheduleAutosave();
   if (menuMark && !state.marks.some(m => m.id === menuMark)) closeMarkMenu();
   save();
   ask.sync();
@@ -653,7 +708,7 @@ function emphasizeOnly(id) {
   if (id) emphasize(id, true);
 }
 // ---- Questions: a panel beside the page, with a written answer and images
-const images = createImageStore({ newId, onMemoryOnly: () => toast('This browser will not keep images. Save into the PDF to keep them.') });
+const images = createImageStore({ newId, library: () => libraryReady, onMemoryOnly: () => toast('This browser will not keep images. Save into the PDF to keep them.') });
 const ask = createAskPanel({
   images, toast,
   find: id => state.marks.find(m => m.id === id && m.question),
@@ -1016,6 +1071,7 @@ async function pageWords(i, generation) {
     if (!p.shell && !p.thumbTask) pdfPage.cleanup();
   }
 }
+const geometry = new WeakMap();
 async function resolveMarks(generation) {
   // Marks from the first storage format count words from the start of the document.
   if (state.legacy?.marks.length) {
@@ -1026,6 +1082,9 @@ async function resolveMarks(generation) {
   }
   const pages = new Map(), resolved = [];
   for (const mark of state.marks) {
+    // A mark's place never changes, so repeated saves need not lay pages out again.
+    const place = JSON.stringify([mark.type, mark.start, mark.end]), known = geometry.get(mark);
+    if (known?.place === place && mark.text) { resolved.push({ mark, areas: known.areas }); continue; }
     const words = [], sizes = {};
     for (let i = mark.start.page; i <= mark.end.page; i++) {
       if (!pages.has(i)) pages.set(i, await pageWords(i, generation));
@@ -1043,6 +1102,7 @@ async function resolveMarks(generation) {
       const p = sizes[r.page], point = (x, y) => p.viewport.convertToPdfPoint(x * p.width, y * p.height);
       area.quads.push([point(r.x, r.y), point(r.x + r.w, r.y), point(r.x, r.y + r.h), point(r.x + r.w, r.y + r.h)]);
     }
+    geometry.set(mark, { place, areas });
     resolved.push({ mark, areas });
   }
   return resolved;
@@ -1055,45 +1115,105 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 const baseName = () => $("fileName").textContent.replace(/\.pdf$/i, '');
-async function saveToPDF() {
+// ---- Autosave: changes go back into the same file, a moment after they are made
+let autoSave = true, outage = false, retryTimer, autoTimer, autoSince = 0, saveCost = 400;
+try { autoSave = localStorage.getItem('margin:auto-save') !== 'off'; } catch {}
+$("autoSave").checked = autoSave;
+$("autoSave").onchange = e => {
+  autoSave = e.target.checked;
+  try { localStorage.setItem('margin:auto-save', autoSave ? 'on' : 'off'); } catch {}
+  scheduleAutosave();
+};
+const canAutosave = () => Boolean(autoSave && (state.target || state.handle && state.writable) && state.ready
+  && !state.signed && !state.locked && !state.saveProblem);
+/** A website may only ask to change a file right after the reader does something, and
+ * the first mark is when it matters. Refusing is remembered until Save is pressed. */
+function askToWrite() {
+  const { handle } = state, generation = state.generation;
+  if (!handle || state.target || state.writable || state.askedToWrite || !autoSave || state.signed || state.locked) return;
+  state.askedToWrite = true;
+  handle.queryPermission({ mode: 'readwrite' })
+    .then(now => now === 'granted' ? now : handle.requestPermission({ mode: 'readwrite' }))
+    .then(answer => {
+      if (generation !== state.generation) return;
+      state.writable = answer === 'granted';
+      showFileInfo();
+      if (state.writable) scheduleAutosave();
+      else toast('Your marks are kept in this browser. Press Save to put them in the PDF.');
+    }).catch(() => { if (generation === state.generation) state.askedToWrite = false; }); // Asked at a bad moment; ask again next time.
+}
+let askedToPersist = false;
+function scheduleAutosave() {
+  // Marks with no file to live in yet depend on this browser; ask it not to clear them.
+  if (state.dirty && !state.target && !askedToPersist) {
+    askedToPersist = true;
+    void navigator.storage?.persist?.().catch(() => {});
+  }
+  if (!state.dirty || !canAutosave()) { clearTimeout(autoTimer); return; }
+  autoSince ||= performance.now();
+  clearTimeout(autoTimer);
+  // Wait for a pause, but not forever; large files that save slowly are saved less often.
+  const pause = Math.max(1200, Math.min(20000, saveCost * 4));
+  const wait = Math.max(100, Math.min(pause, autoSince + Math.max(10000, pause * 2) - performance.now()));
+  autoTimer = setTimeout(() => {
+    if (state.saving || state.navigating || drag) { scheduleAutosave(); return; }
+    void saveToPDF(true);
+  }, wait);
+}
+/** Where a save should go. Asks the user only when they pressed Save. */
+async function chooseTarget() {
+  const copyName = `${baseName().replace(/ \(marked\)$/, '')} (marked).pdf`;
+  let notice = '';
+  if (state.signed && (state.target || state.handle)) notice = 'This PDF is digitally signed, so the original was left alone. ';
+  else if (state.target) return { disk: state.target, name: $("fileName").textContent, notice };
+  else if (state.handle) {
+    const handle = state.handle;
+    const allowed = await handle.queryPermission({ mode: 'readwrite' }) === 'granted'
+      || await handle.requestPermission({ mode: 'readwrite' }) === 'granted';
+    const disk = allowed ? await handle.getFile().catch(() => null) : null;
+    if (disk) {
+      state.writable = true;
+      return { handle, name: handle.name, notice };
+    }
+    notice = !allowed ? 'Without permission to change the original, Margin saved a copy. '
+      : 'The original has moved, so Margin saved a copy. ';
+  }
+  if (library?.picker) {
+    const chosen = await library.saveAs(copyName);
+    return chosen.cancelled ? null : { disk: { id: chosen.id, etag: '*', location: chosen.location }, name: chosen.name, notice };
+  }
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: copyName,
+        types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }] });
+      return { handle, name: handle.name, notice };
+    } catch (error) { if (error.name === 'AbortError') return null; } // Otherwise no picker right now: download.
+  }
+  return { name: copyName, notice };
+}
+async function saveToPDF(automatic = false) {
   if (!state.ready || state.saving) return;
-  closeMarkMenu();
-  ask.flush();
-  const generation = state.generation;
+  if (!automatic) { closeMarkMenu(); ask.flush(); state.saveProblem = null; }
+  clearTimeout(autoTimer);
+  clearTimeout(retryTimer);
+  autoSince = 0;
+  const generation = state.generation, started = performance.now();
   state.saving = true;
   updateControls();
   try {
-    // Ask first: pickers and permission prompts only work right after the click.
-    let target = state.handle, notice = '';
-    if (target && state.signed) { target = null; notice = 'This PDF is digitally signed, so the original was left alone. '; }
-    if (target) {
-      const allowed = await target.queryPermission({ mode: 'readwrite' }) === 'granted'
-        || await target.requestPermission({ mode: 'readwrite' }) === 'granted';
-      const disk = allowed ? await target.getFile().catch(() => null) : null;
-      if (!allowed) { target = null; notice = 'Without permission to change the original, Margin saved a copy. '; }
-      else if (!disk) { target = null; notice = 'The original has moved, so Margin saved a copy. '; }
-      else if (disk.size !== state.stamp.size || disk.lastModified !== state.stamp.lastModified) {
-        target = null; notice = 'The file changed outside Margin, so it was not overwritten. ';
-      }
-    }
-    if (!target && window.showSaveFilePicker) {
-      try {
-        target = await window.showSaveFilePicker({
-          suggestedName: `${baseName().replace(/ \(marked\)$/, '')} (marked).pdf`,
-          types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }],
-        });
-      } catch (error) {
-        if (error.name === 'AbortError') return;
-        target = null; // No picker right now: download instead.
-      }
-    }
+    if (state.locked) throw Error('encrypted');
+    // Ask first: browser pickers and permission prompts only work right after the click.
+    const target = !automatic ? await chooseTarget()
+      : state.target ? { disk: state.target, notice: '' } : { handle: state.handle, name: state.handle.name, notice: '' };
+    if (!target || generation !== state.generation) return;
+    let { notice } = target;
+    if (target.disk) await library.ping(); // Workers load from the same server, so find out now.
     if (generation !== state.generation) return;
     const resolved = await resolveMarks(generation);
     const snapshot = JSON.stringify(state.marks);
-    const { embedMarks } = await import('./pdf-marks.js');
     const saveId = newId() + newId().slice(0, 8);
-    const records = resolved.filter(r => r.areas.length).map(({ mark: { synced, ...record }, areas }) => ({
-      record, areas, color: record.type === 'underline' ? '#2265c8' : record.question ? QUESTION_FILL : palette[record.color] }));
+    const records = resolved.filter(r => r.areas.length).map(({ mark: { synced, ...record }, areas }, order) => ({
+      record: { ...record, order }, areas, color: record.type === 'underline' ? '#2265c8' : record.question ? QUESTION_FILL : palette[record.color] }));
     let missing = 0;
     for (const entry of records) {
       entry.images = [];
@@ -1103,9 +1223,10 @@ async function saveToPDF() {
         else missing++;
       }
     }
-    if (missing) notice += `${missing} ${missing === 1 ? 'image is' : 'images are'} no longer in this browser and could not be included. `;
+    if (missing && automatic) throw Error('an answer image is missing; press Save to write the rest');
+    if (missing) notice += `${missing} ${missing === 1 ? 'image is' : 'images are'} no longer available and could not be included. `;
     const fingerprint = state.pdf.fingerprints[0], pageCount = state.pages.length;
-    const { bytes } = await embedMarks(await state.pdf.getData(), records, { saveId, fingerprint });
+    const { bytes } = await marksJob('embed', { bytes: await state.pdf.getData(), marks: records, options: { saveId, fingerprint } });
     // Never hand over a file that has not been read back successfully.
     const check = pdfjs.getDocument({ ...documentOptions(), data: bytes.slice() });
     try {
@@ -1114,37 +1235,89 @@ async function saveToPDF() {
       await copy.getPage(pageCount);
     } finally { await check.destroy(); }
     if (generation !== state.generation) return;
-    let name = `${baseName().replace(/ \(marked\)$/, '')} (marked).pdf`;
-    if (target) {
-      const writable = await target.createWritable(); // Replaces the file only on close().
+    let { name } = target, written = null;
+    if (target.disk) written = await library.write(target.disk.id, bytes, target.disk.etag);
+    else if (target.handle) {
+      const now = target.handle === state.handle && await target.handle.getFile();
+      if (now && (now.size !== state.stamp.size || now.lastModified !== state.stamp.lastModified))
+        throw Object.assign(Error('changed on disk'), { status: 412 });
+      const writable = await target.handle.createWritable(); // Replaces the file only on close().
       try { await writable.write(bytes); await writable.close(); }
       catch (error) { await writable.abort?.().catch(() => {}); throw error; }
-      name = target.name;
     } else download(new Blob([bytes], { type: 'application/pdf' }), name);
     if (generation !== state.generation) return;
     state.base = saveId;
+    // A downloaded copy is not the open file, whose marks must still be kept here.
+    state.inFile = Boolean(written || target.handle);
     if (JSON.stringify(state.marks) === snapshot) {
       state.dirty = false;
       for (const mark of state.marks) mark.synced = true;
     }
-    if (target) {
-      const file = await target.getFile();
-      state.handle = target;
+    if (written) {
+      const moved = state.target?.id !== written.id;
+      state.target = { id: written.id, etag: written.etag, location: written.location };
+      $("fileName").textContent = name = written.name;
+      showFileInfo();
+      if (moved) recentFiles.remember({ name, size: -1 }, { onDisk: true, id: state.recentId }).catch(() => {});
+    } else if (target.handle) {
+      const file = await target.handle.getFile();
+      state.handle = target.handle;
+      state.writable = true;
       state.stamp = { size: file.size, lastModified: file.lastModified };
       $("fileName").textContent = name;
-      recentFiles.remember(file, { handle: target, id: state.recentId }).catch(() => {});
+      showFileInfo();
+      recentFiles.remember(file, { handle: target.handle, id: state.recentId }).catch(() => {});
     }
+    outage = false;
+    saveCost = performance.now() - started;
     save();
+    if (automatic) return;
     renderMarks();
     toast(`${notice}Saved ${records.length} ${records.length === 1 ? 'mark' : 'marks'} in ${name}. You can still undo or remove them here.`);
   } catch (error) {
-    if (generation === state.generation) toast(/encrypt/i.test(error.message)
-      ? 'Password-protected PDFs cannot be rewritten. Your marks are still kept in this browser, and can be exported as text.'
-      : `The PDF was not saved: ${error.message}. Your marks are still kept in this browser.`);
+    if (generation !== state.generation) return;
+    if (error.status === 412 && (state.target || state.handle)) {
+      // Another app saved this file. Take its version, then put our unsaved marks back on top.
+      toast('This PDF changed on disk, so Margin reopened it and kept your unsaved marks.');
+      save();
+      state.saving = false;
+      if (state.target) void openFromDisk(state.target.id);
+      else void reopenHandle(state.handle, state.recentId);
+      return;
+    }
+    if (error.status === 0) {
+      // The server stopped. Keep trying quietly; everything is in the browser meanwhile.
+      if (!outage) toast('Margin’s local server is not running. Your changes are kept here and will be saved when it is back.');
+      outage = true;
+      retryTimer = setTimeout(() => { if (generation === state.generation) void saveToPDF(true); }, 4000);
+      return;
+    }
+    state.saveProblem = error.message;
+    if (error.name === 'NotAllowedError') { state.writable = false; state.askedToWrite = true; }
+    const kept = library ? `Your marks are kept in ${library.folder}` : 'Your marks are still kept in this browser';
+    toast(/encrypt/i.test(error.message)
+      ? `Password-protected PDFs cannot be rewritten. ${kept}, and can be exported.`
+      : `The PDF was not saved: ${error.message}. ${kept}.`);
   } finally {
     state.saving = false;
-    if (generation === state.generation) updateControls();
+    if (generation === state.generation) { updateControls(); if (!outage) scheduleAutosave(); }
   }
+}
+async function reopenHandle(handle, id) {
+  try { await openPDF(await handle.getFile(), { handle, id }); }
+  catch { toast('The PDF could not be read again. Your marks are kept in this browser.'); }
+}
+function showFileInfo() {
+  const count = `${state.pages.length} ${state.pages.length === 1 ? 'page' : 'pages'}`;
+  $("fileInfo").textContent = !state.target && !(state.handle && state.writable) ? `${count} · saved locally`
+    : state.signed || state.locked ? `${count} · protected file, marks kept beside it` : `${count} · saves to this file`;
+  $("fileInfo").title = $("fileName").title = state.target?.location || '';
+}
+async function openFromDisk(id) {
+  try {
+    const { file, target } = await library.read(id);
+    await openPDF(file, { target });
+  } catch (error) { toast(`This PDF could not be opened: ${error.message}.`); }
 }
 async function exportNotes() {
   ask.flush();
@@ -1892,10 +2065,10 @@ async function liftMarks(pdf) {
   try {
     const { info } = await pdf.getMetadata();
     state.signed = Boolean(info.IsSignaturesPresent);
+    state.locked = Boolean(info.EncryptFilterName);
     const saveId = info.Custom?.get?.('MarginReader') ?? info.Custom?.MarginReader;
     if (typeof saveId !== 'string') return null;
-    const { extractMarks } = await import('./pdf-marks.js');
-    return { saveId, ...await extractMarks(await pdf.getData()) };
+    return { saveId, ...await marksJob('extract', { bytes: await pdf.getData() }) };
   } catch {
     toast('Marks saved in this PDF are shown, but could not be made editable.');
     return null;
@@ -1910,6 +2083,9 @@ async function openPDF(file, metadata = {}) {
   closeMarkMenu();
   ask.close();
   save();
+  sendState();
+  clearTimeout(autoTimer);
+  autoSince = 0;
   const generation = ++state.generation;
   state.ready = false;
   resetSearch();
@@ -1927,7 +2103,7 @@ async function openPDF(file, metadata = {}) {
     marks: [],
     history: [],
     redo: [],
-    base: null, dirty: false, handle: null, stamp: null, recentId: null, signed: false, textBox: null,
+    base: null, inFile: false, dirty: false, target: null, handle: null, stamp: null, recentId: null, writable: false, askedToWrite: false, signed: false, locked: false, saveProblem: null, textBox: null,
     pending: null,
     index: 0,
     key: null,
@@ -1946,6 +2122,7 @@ async function openPDF(file, metadata = {}) {
   $("pageList").replaceChildren();
   $("fileName").textContent = file.name;
   $("fileInfo").textContent = "Opening document…";
+  $("fileInfo").title = $("fileName").title = '';
   $("pageCount").textContent = "";
   $("position").textContent = "";
   updateControls();
@@ -1957,6 +2134,7 @@ async function openPDF(file, metadata = {}) {
     state.task.onPassword = (update, reason) =>
       askPassword(update, reason, generation);
     let pdf = await state.task.promise;
+    await libraryReady;
     if (generation !== state.generation) return;
     const embedded = await liftMarks(pdf);
     if (generation !== state.generation) return;
@@ -1967,6 +2145,7 @@ async function openPDF(file, metadata = {}) {
       pdf = await state.task.promise;
       if (generation !== state.generation) return;
     }
+    state.target = metadata.target || null;
     state.handle = metadata.handle || null;
     state.stamp = { size: file.size, lastModified: file.lastModified };
     state.pdf = pdf;
@@ -1975,9 +2154,10 @@ async function openPDF(file, metadata = {}) {
     $("pageCount").textContent = pdf.numPages;
     images.forget();
     for (const image of embedded?.images || [])
-      if (IMAGE_TYPES.includes(image.type)) await images.put(image.id, new Blob([image.bytes], { type: image.type }), state.key);
+      if (IMAGE_TYPES.includes(image.type)) images.hold(image.id, new Blob([image.bytes], { type: image.type }));
+    const saved = await loadState(state.key);
     if (generation !== state.generation) return;
-    restore(embedded);
+    restore(saved, embedded);
     void images.sweep(state.key, new Set(state.marks.flatMap(m => (m.images || []).map(i => i.id))));
     renderMarks();
     state.current = state.restorePosition?.page ?? 0;
@@ -1990,16 +2170,8 @@ async function openPDF(file, metadata = {}) {
     applyRestoredPosition();
     paint();
     updatePosition();
-    const summary = `${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}`;
-    $("fileInfo").textContent = summary;
-    // Browser storage can be slow or stuck. Reading never waits for it.
-    recentFiles.remember(file, metadata)
-      .then(id => { if (generation === state.generation) state.recentId = id; })
-      .catch(() => {
-        if (generation === state.generation)
-          toast('This PDF opened, but could not be saved to Recents. Browser storage may be unavailable or full.');
-      })
-      .then(() => { if (generation === state.generation) $("fileInfo").textContent = `${summary} · saved locally`; });
+    $("fileInfo").textContent = `${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}`;
+    void settleFile(file, metadata, generation);
     if (state.legacy?.marks.length) toast('Older marks are preserved and will appear as their preceding pages are visited.');
     void warmPages();
     requestThumbnails();
@@ -2016,8 +2188,41 @@ async function openPDF(file, metadata = {}) {
     );
   }
 }
+/** Tie the document to its file on disk, or keep a reopenable copy. Reading never waits for this. */
+async function settleFile(file, metadata, generation) {
+  if (library && !state.target && metadata.id !== 'built-in-sample') {
+    const found = await library.locate(file).catch(() => null);
+    if (generation !== state.generation) return;
+    if (found && !state.target) state.target = { id: found.id, etag: found.etag, location: found.location };
+  }
+  try {
+    const id = await recentFiles.remember(file, { ...metadata, onDisk: Boolean(state.target) });
+    if (generation === state.generation) state.recentId = id;
+  } catch {
+    if (generation === state.generation && !state.target)
+      toast('This PDF opened, but could not be saved to Recents. Browser storage may be unavailable or full.');
+  }
+  if (generation !== state.generation) return;
+  showFileInfo();
+  updateControls();
+  if (state.handle && !state.target) {
+    state.writable = await state.handle.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt') === 'granted';
+    if (generation !== state.generation) return;
+    showFileInfo();
+  }
+  if (state.inFile) save();
+  scheduleAutosave();
+}
 // A file handle (Chrome, Edge, Brave) lets Save update the original in place.
 async function chooseFile() {
+  await libraryReady;
+  if (library?.picker) {
+    try {
+      const chosen = await library.open();
+      if (!chosen.cancelled) await openFromDisk(chosen.id);
+    } catch (error) { toast(`The file could not be opened: ${error.message}.`); }
+    return;
+  }
   if (!window.showOpenFilePicker) { $("fileInput").click(); return; }
   try {
     const [handle] = await window.showOpenFilePicker({ types: [{ description: 'PDF documents', accept: { 'application/pdf': ['.pdf'] } }] });
@@ -2080,7 +2285,8 @@ window.addEventListener("resize", () => {
   layoutPages();
   requestThumbnails();
 });
-window.addEventListener("pagehide", () => { ask.flush(); save(); });
+window.addEventListener("pagehide", () => { ask.flush(); save(); if (library) sendState(true); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && state.dirty && canAutosave() && !state.saving) void saveToPDF(true); });
 // Search and save also work while typing in a field.
 document.addEventListener("keydown", (e) => {
   if (!state.ready || document.querySelector("dialog[open]")) return;

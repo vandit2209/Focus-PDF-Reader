@@ -1,43 +1,28 @@
-import http from "node:http";
 import { spawn } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
-import { resolve, extname, sep } from "node:path";
-const root = resolve("dist");
-const mime = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".mjs": "text/javascript",
-  ".css": "text/css",
-  ".pdf": "application/pdf",
-  ".wasm": "application/wasm",
-  ".json": "application/json",
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createLibrary } from "./library.mjs";
+import { createServer } from "./server.mjs";
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
+const port = Number(process.env.PORT || 4173), url = "http://127.0.0.1:" + port;
+// MARGIN_FILES=off serves the reader alone; MARGIN_DATA moves its folder.
+const library = process.env.MARGIN_FILES === "off" ? null
+  : createLibrary({ port, root, ...(process.env.MARGIN_DATA ? { dataDir: resolve(process.env.MARGIN_DATA) } : {}) });
+const openBrowser = () => {
+  if (process.argv.includes("--open") && process.platform === "darwin") spawn("open", [url]);
 };
-http
-  .createServer(async (req, res) => {
-    try {
-      const path = resolve(
-        root,
-        "." + decodeURIComponent(new URL(req.url, "http://localhost").pathname),
-      );
-      if (path !== root && !path.startsWith(root + sep)) {
-        res.writeHead(403).end();
-        return;
-      }
-      const file = (await stat(path)).isDirectory()
-        ? resolve(path, "index.html")
-        : path;
-      res.writeHead(200, {
-        "Content-Type": mime[extname(file)] || "application/octet-stream",
-        "Cache-Control": "no-cache",
-      });
-      res.end(await readFile(file));
-    } catch {
-      res.writeHead(404).end("Not found");
-    }
-  })
-  .listen(Number(process.env.PORT || 4173), "127.0.0.1", () => {
-    const url = "http://127.0.0.1:" + (process.env.PORT || 4173);
-    console.log("Margin is ready at " + url);
-    if (process.argv.includes("--open") && process.platform === "darwin")
-      spawn("open", [url]);
-  });
+const server = createServer({ root, library });
+server.on("error", error => {
+  if (error.code !== "EADDRINUSE") throw error;
+  console.error(`Margin is already running at ${url}. Stop the other one first to use a newer version.`);
+  openBrowser();
+  process.exitCode = 1;
+});
+server.listen(port, "127.0.0.1", () => {
+  console.log("Margin is ready at " + url);
+  if (library) {
+    console.log("Reading places and backups are kept in " + library.dataDir);
+    void library.sweep().catch(() => {});
+  }
+  openBrowser();
+});

@@ -1,0 +1,53 @@
+/** Client for the file library in scripts/library.mjs. Resolves to null when this
+ * server does not offer one; Margin then falls back to what the browser allows. */
+export class LibraryError extends Error { constructor(status, message) { super(message); this.status = status; } }
+
+export async function connectLibrary() {
+  // A published site has no local server to ask.
+  if (!['127.0.0.1', 'localhost'].includes(location.hostname)) return null;
+  let session = null;
+  async function connect() {
+    const response = await fetch('./api/session', { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+    if (!response.ok) throw Error('No library');
+    session = await response.json();
+    if (typeof session.token !== 'string') throw Error('No library');
+  }
+  try { await connect(); } catch { return null; }
+  async function call(path, { method = 'GET', headers = {}, body, keepalive = false } = {}, retried = false) {
+    let response;
+    try {
+      response = await fetch(`./api/${path}`, { method, body, keepalive, cache: 'no-store', headers: { ...headers, 'X-Margin-Token': session.token } });
+    } catch { throw new LibraryError(0, 'Margin’s local server is not running'); }
+    if (response.status === 401 && !retried) { await connect(); return call(path, { method, headers, body, keepalive }, true); } // Server restarted.
+    if (!response.ok) throw new LibraryError(response.status, (await response.json().catch(() => ({}))).error || 'The request failed');
+    return response;
+  }
+  const json = async (path, options) => (await call(path, options)).json();
+  const post = (path, value) => json(path, { method: 'POST', body: JSON.stringify(value ?? {}) });
+  return {
+    get folder() { return session.folder; },
+    get picker() { return session.picker; },
+    /** Throws with status 0 when the server has stopped. */
+    ping: () => connect().catch(() => { throw new LibraryError(0, 'Margin’s local server is not running'); }),
+    open: () => post('open'),
+    saveAs: name => post('save-as', { name }),
+    list: () => json('files'),
+    async read(id) {
+      const response = await call(`files/${id}`), header = name => decodeURIComponent(response.headers.get(name) || '');
+      const file = new File([await response.blob()], header('X-Name'), { type: 'application/pdf' });
+      return { file, target: { id, etag: response.headers.get('ETag'), location: header('X-Location') } };
+    },
+    write: (id, bytes, etag) => json(`files/${id}`, { method: 'PUT', headers: { 'If-Match': etag, 'Content-Type': 'application/pdf' }, body: bytes }),
+    /** Find the one file on disk that a dropped or uploaded File came from. */
+    async locate(file) {
+      if (!crypto.subtle || file.size > 400e6) return null;
+      const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const found = await post('locate', { name: file.name, size: file.size, sha256: [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('') });
+      return found.found ? found : null;
+    },
+    getState: key => json(`state/${key}`),
+    putState: (key, text, keepalive) => call(`state/${key}`, { method: 'PUT', body: text, keepalive: keepalive && text.length < 60000 }),
+    putImage: (id, blob) => call(`images/${id}`, { method: 'PUT', body: blob }),
+    getImage: async id => (await call(`images/${id}`)).blob(),
+  };
+}

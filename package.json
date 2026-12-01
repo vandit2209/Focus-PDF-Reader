@@ -2,6 +2,7 @@
   "name": "margin-pdf-reader",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "A local-first HTML PDF reader with keyboard focus and annotations",
   "scripts": {

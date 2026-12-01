@@ -100,7 +100,7 @@
           <button id="noteButton" class="tool-button" aria-label="Note" title="Note this sentence (N), or ask a question about it (Q)">✎ <span>Note</span></button>
           <button id="undoButton" class="icon-button" aria-label="Undo annotation" title="Undo (Ctrl/Cmd+Z)">↶</button>
         </div>
-        <button id="saveButton" class="tool-button" title="Save marks and notes into the PDF (Cmd+S or Ctrl+Shift+S)">⤓ <span>Save</span><i id="unsavedDot" hidden title="Some marks are not in this PDF file yet"></i></button>
+        <button id="saveButton" class="tool-button" title="Save marks and notes into the PDF (Cmd+S or Ctrl+Shift+S)">⤓ <span id="saveLabel">Save</span><i id="unsavedDot" hidden title="Some marks are not in this PDF file yet"></i></button>
         <button id="moreButton" class="icon-button" aria-label="More controls" aria-expanded="false" aria-controls="morePanel">⋯</button>
       </div>
       <div id="morePanel" aria-label="More controls" hidden></div>
@@ -123,6 +123,7 @@
             </div>
             <p id="marksEmpty"></p>
             <ul id="markList" aria-label="Marks and notes"></ul>
+            <label id="autoSaveRow" class="answer-check" hidden><input id="autoSave" type="checkbox" checked />Save to the PDF automatically</label>
             <button id="exportButton" class="button">Export notes</button>
           </div>
           <div id="searchPanel" class="sidebar-panel" role="tabpanel" aria-labelledby="searchTab" hidden>
@@ -283,9 +284,10 @@
       <p>
         On Mac, use the <strong>Control</strong> key for H, S, and U. Click a mark
         to recolor, note or remove it. A question opens a panel
-        beside the page for a written answer and images. Marks are remembered in this browser;
-        <strong>Save</strong> writes them into the PDF, where other apps can see
-        them and Margin can still undo or remove them later.
+        beside the page for a written answer and images. Marks are
+        written back into the same PDF as you go, where other apps can see them
+        and Margin can still undo or remove them later. The untouched original
+        is backed up once, in Margin’s folder.
       </p>
     </dialog>
     <dialog id="passwordDialog">

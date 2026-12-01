@@ -7,9 +7,10 @@ export default defineConfig({
   workers: 1,
   timeout: 60000,
   webServer: {
-    command: "npm start",
-    url: "http://127.0.0.1:4173",
-    reuseExistingServer: true,
+    // Browser-only fallback, on its own port; files.spec.mjs starts servers with file access.
+    command: "PORT=4273 MARGIN_FILES=off node scripts/serve.mjs",
+    url: "http://127.0.0.1:4273",
+    reuseExistingServer: false,
   },
   use: {
     headless: true,

@@ -39,17 +39,36 @@ Choose red, blue, green, or yellow before or during a preview. The pale blue rea
 
 ## Storage and PDF fidelity
 
-Use **Recents** in the top bar to search and reopen your last 10 successfully opened PDFs. Each row shows the filename first and its location underneath. The newest file appears first; reopening a recent moves it to the top, and opening an eleventh removes the oldest copy. Search matches names and locations. Copies are stored locally in IndexedDB and survive closing the app or browser at the same local address. Clearing browser site data removes this library. Browsers do not expose the original absolute path of files selected or dropped from your computer; when no relative path is available, the location reads “On this device · saved in this browser.” Recent entries reopen the saved copy, so reopen the original through **Open PDF** to pick up external edits. Failed PDFs are not added, and storage failures show a notice without preventing reading.
+Margin's local server (`npm start`) gives the page access to real files, so nothing important lives in browser storage:
 
-Marks and the reading position are kept in this browser as you work, keyed to the PDF fingerprint. An orange dot on **Save** means some marks are not in the open PDF file yet. Storage errors show a notice.
+- **The PDF itself** holds highlights, underlines, notes, questions, answers and images. They are written back into the same file a moment after each change (untick *Save to the PDF automatically* in Review to save by hand). They stay editable: undo, recolor and remove work after closing, in any browser, and the file follows.
+- **Margin's folder** (`~/Library/Application Support/Margin` on macOS, `~/.margin` elsewhere) holds Recents, reading positions, marks for files that cannot be rewritten (signed or password-protected), and one backup of each original from before Margin first changed it, in `backups/` (the newest 40).
+- **The browser** keeps interface preferences, and a short-lived copy of changes until the disk confirms them.
 
-**Save** writes marks into the PDF as standard Highlight and Underline annotations with comments, so Preview, Acrobat and browsers show them. In Chrome, Edge and Brave a PDF chosen through **Open PDF** (or dropped) is updated in place after the browser asks permission; otherwise a “(marked)” copy is saved. The result is read back and checked before anything is written. A file that changed outside Margin, or is digitally signed, is never overwritten, and password-protected PDFs are not rewritten. Page content is not modified.
+**Open PDF** shows the system file dialog. A dropped PDF is traced to its original with Spotlight, and used only when exactly one file has the same name and content; otherwise **Save** asks where to put it. macOS may ask once whether Terminal (or whatever started the server) may use the Documents, Desktop or Downloads folder. If another app changes the file, Margin reopens that version and puts unsaved marks back on top. If the server stops, changes wait in the browser and are saved when it returns.
+
+**Safety.** The server listens only on this computer, answers only its own page (checked by host, origin and a per-run token), and never accepts a path from the page: only files picked in the system dialog or matched by content can be read or written. Files are replaced atomically and keep their permissions and Finder tags.
+
+**Recents** lists the last 10 documents with their locations. Without the local library Margin works as a plain website, described next.
+
+## As a website
+
+`dist` is a complete static site and works from a subfolder, such as GitHub Pages. PDFs are never uploaded. What a website may do with files depends on the browser:
+
+- **Chrome and Edge on a computer:** the first mark asks once for permission, then changes are saved back into the chosen or dropped file, exactly as with the local server. Marks, images and PDF copies are then not kept in the browser; Recents holds only a pointer to the file and asks again when it is reopened, unless the browser is told to always allow it.
+- **Brave, Safari, Firefox and phones** give websites no way to change a chosen file. Marks are kept in that browser (Safari may clear them after seven days without a visit), and **Save** downloads a “(marked)” PDF that stays editable when reopened anywhere.
+
+All sites on one `name.github.io` address share browser storage, so every project published there can read it. A separate custom domain avoids that. If the local library is also in use, the two have separate reading positions and Recents; marks travel in the PDFs.
+
+An orange dot on **Save** means some marks are not in the open PDF file yet. Reading positions and pending marks are keyed to the PDF fingerprint.
+
+**Save** writes marks into the PDF as standard Highlight and Underline annotations with comments, so Preview, Acrobat and browsers show them. The result is read back and checked before anything is written. A file that changed outside Margin, or is digitally signed, is never overwritten, and password-protected PDFs are not rewritten. Page content is not modified.
 
 Each saved annotation carries a private Margin record. On reopening, in any browser, Margin lifts its own annotations out of the in-memory copy and shows them as editable marks, so they can still be undone, recolored or removed; saving again replaces rather than duplicates them. Annotations made by other apps are left alone. Comments edited or marks deleted in another viewer are respected. When a file was saved elsewhere, its marks win, plus any marks in this browser that were never saved to a file.
 
 Click a mark to recolor it, add a note, turn it into a question, or remove it. **Note** (N) and Q attach to the whole sentence, even in word mode. The sidebar’s **Review** tab lists every mark, filtered by notes, questions or open questions; choosing one returns to its sentence, and questions can be ticked as answered. **Export notes** writes Markdown, or one self-contained web page when answers contain images.
 
-A question or note is underlined and bracketed over exactly its sentence, with a numbered badge (Q1, N1) beside that sentence’s own column: right, else left, else a small tab on its first word. Hovering the badge emphasizes the sentence. Questions open in a resizable panel beside the page with a question, a written answer and up to 40 images added by paste, drop or file. Images zoom about the cursor (scroll, pinch, +/−), move by dragging, and open full screen. They are stored in this browser’s IndexedDB as PNG or JPEG (at most 4000 pixels a side) and, on Save, inside the PDF: other apps see the question and answer as a comment, and Margin restores the images. Images make the PDF larger by their own size. **Search** reads the text of every page, ignoring case and accents and joining words hyphenated across lines; Enter and Shift + Enter step through matches.
+A question or note is underlined and bracketed over exactly its sentence, with a numbered badge (Q1, N1) beside that sentence’s own column: right, else left, else a small tab on its first word. Hovering the badge emphasizes the sentence. Questions open in a resizable panel beside the page with a question, a written answer and up to 40 images added by paste, drop or file. Images zoom about the cursor (scroll, pinch, +/−), move by dragging, and open full screen. They are kept as PNG or JPEG (at most 4000 pixels a side) inside the PDF: other apps see the question and answer as a comment, and Margin restores the images. Images make the PDF larger by their own size. **Search** reads the text of every page, ignoring case and accents and joining words hyphenated across lines; Enter and Shift + Enter step through matches.
 
 On a phone-sized window the occasional controls move into **⋯**, the sidebar becomes a drawer, Auto fit crops blank side margins so the text fills the screen, and horizontal swipes turn pages.
 
@@ -72,7 +91,9 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `dist/paper-curl.js`: length-preserving paper bend and projection math.
 - `dist/reading.js`: sentence grouping, range expansion, and keyboard navigation.
 - `dist/highlight-geometry.js`: continuous line bands, baseline grouping, and math-script/fraction coverage.
-- `scripts/serve.mjs`: dependency-free local HTTP server.
+- `scripts/serve.mjs`, `scripts/server.mjs`: dependency-free local HTTP server.
+- `scripts/library.mjs`: file access, backups and on-disk records, with its safety rules.
+- `dist/local-files.js`, `dist/marks-client.js`, `dist/marks-worker.js`: the page's side of saving.
 - `scripts/sample.mjs`: regenerates the built-in sample using pdf-lib.
 
 Highlight colors are collected in the `palette` constant in `app.js`; the matching swatches are in HTML/CSS. This is the extension point for a future color picker. Adding arbitrary colors will also require adapting stored-color validation.
@@ -99,3 +120,9 @@ npm run vendor
 ```
 
 Keep the core library, worker, fonts, character maps, and WASM assets from the same version. Re-run browser tests after changing them.
+
+## License
+
+Margin is released under the [MIT License](LICENSE).
+
+Bundled third-party software in `dist/vendor` keeps its own licenses, included there: PDF.js (Apache-2.0) with its character maps, fonts and WASM modules, and pdf-lib (MIT). Keep those files when redistributing `dist`.

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
-const url = 'http://127.0.0.1:4173';
+const url = 'http://127.0.0.1:4273';
 let long;
 test.beforeAll(async () => {
   const pdf = await PDFDocument.create();
@@ -107,7 +107,7 @@ test('rotated pages save marks on the words', async ({ page }) => {
   expect(mark.rect[1]).toBeGreaterThan(670); expect(mark.rect[3]).toBeLessThan(720);
 });
 
-test('saving in place writes through the file handle, and never over a changed file', async ({ page }) => {
+test('saving in place writes through the file handle, and takes in outside changes', async ({ page }) => {
   await open(page);
   await page.evaluate(async () => {
     const bytes = await (await fetch('/sample.pdf')).arrayBuffer();
@@ -121,24 +121,26 @@ test('saving in place writes through the file handle, and never over a changed f
   });
   await page.locator('#openButton').click();
   await expect(page.locator('#fileName')).toHaveText('mine.pdf');
-  await expect(page.locator('#fileInfo')).toContainText('saved locally');
+  await expect(page.locator('#fileInfo')).toHaveText('3 pages · saves to this file');
   await highlight(page);
   await page.keyboard.press('Control+Shift+s');
   await expect(page.locator('#toast')).toContainText('Saved 1 mark in mine.pdf');
-  expect(await page.evaluate(() => window.writes)).toBe(1);
+  const writes = await page.evaluate(() => window.writes);
   await page.keyboard.press('Control+Shift+s');
-  await expect.poll(() => page.evaluate(() => window.writes)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.writes)).toBe(writes + 1);
   // Reopen what is now on disk: still one editable mark.
+  const firstPage = await page.locator('.current-page').elementHandle();
   await page.locator('#openButton').click();
-  await expect(page.locator('#fileInfo')).toContainText('saved locally');
+  await page.waitForFunction(node => !node.isConnected, firstPage);
+  await expect(page.locator('#fileInfo')).toHaveText('3 pages · saves to this file');
   await expect(page.locator('#annotationCount')).toHaveText('1 mark');
   await expect(page.locator('#unsavedDot')).toBeHidden();
-  await highlight(page);
+  // Another app saves the file: its version is taken, ours goes back on top.
   await page.evaluate(() => { window.disk = new File([window.disk], 'mine.pdf', { lastModified: 999999 }); });
-  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#saveButton').click()]);
-  expect(download.suggestedFilename()).toBe('mine (marked).pdf');
-  await expect(page.locator('#toast')).toContainText('changed outside Margin');
-  expect(await page.evaluate(() => window.writes)).toBe(2);
+  await highlight(page);
+  await expect(page.locator('#toast')).toContainText('changed on disk', { timeout: 10000 });
+  await expect(page.locator('#saveLabel')).toHaveText('Saved', { timeout: 15000 });
+  await expect(page.locator('#annotationCount')).toHaveText('2 marks');
 });
 
 test('notes and questions attach to the sentence, are reviewed as a list, exported, and survive in the PDF', async ({ page, browser }) => {

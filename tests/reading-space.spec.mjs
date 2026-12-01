@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 async function open(page) {
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   await page.locator('#fileInput').setInputFiles('dist/sample.pdf');
   await expect(page.locator('#fileInfo')).toContainText('saved locally');
 }
@@ -152,7 +152,7 @@ test('a stuck browser database cannot hold up the document or its facing page', 
     IDBFactory.prototype.open = () => ({});
     localStorage.setItem('margin:book-layout', 'spread');
   });
-  await page.goto('http://127.0.0.1:4173');
+  await page.goto('http://127.0.0.1:4273');
   await page.locator('#fileInput').setInputFiles('dist/sample.pdf');
   await expect(page.locator('.visible-page[data-loaded=true]')).toHaveCount(2);
   await expect(page.locator('#fileInfo')).toHaveText('3 pages');
