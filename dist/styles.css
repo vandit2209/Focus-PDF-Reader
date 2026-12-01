@@ -767,3 +767,62 @@ dialog p {
     transition: none !important;
   }
 }
+
+/* Five lightweight preview rows sit in a virtual, full-document scroll track. */
+#pageList { position: relative; max-height: 632px; min-height: 120px; }
+.page-list-spacer { position: relative; }
+.page-link {
+  position: absolute; left: 0; height: 154px; margin: 0;
+  flex-direction: column; justify-content: center; gap: 7px; padding: 8px;
+}
+.page-link span { border: 0; padding: 0; background: none; font-size: 11px; }
+.thumbnail {
+  width: 108px; height: 116px; display: grid; place-items: center;
+  background: #fff; border: 1px solid #d6dfd8; box-shadow: 0 2px 5px #21403312;
+  font-size: 13px; color: #7a8b80;
+}
+.thumbnail canvas { display: block; max-width: 106px; max-height: 114px; }
+.page-link.active { box-shadow: inset 3px 0 #50745e; }
+.page-navigation {
+  position: sticky; top: 0; left: 0; z-index: 8;
+  width: 100%; display: flex; justify-content: center; align-items: center;
+  gap: 14px; padding: 10px 16px; background: #eaf0edf2; backdrop-filter: blur(8px);
+  color: #577264; font-size: 12px;
+}
+#pageNumber {
+  width: 58px; padding: 5px; color: inherit; font: inherit; text-align: center;
+  border: 1px solid #b9ccbf; border-radius: 4px; background: #ffffffa8;
+}
+#turnHandle { touch-action: none; cursor: grab; padding: 8px; border-radius: 5px; background: #dae5dc; }
+#turnHandle:active { cursor: grabbing; }
+#pages {
+  --page-width: 480px; --page-height: 650px;
+  display: block; position: relative; padding: 0;
+  width: calc(var(--page-width) * 2); min-width: 0;
+  height: var(--page-height); margin: 20px auto 40px;
+  perspective: 2200px; isolation: isolate;
+  background: linear-gradient(90deg, #f5f5ef 0%, #fafaf5 48%, #dddcd3 50%, transparent 50%);
+  box-shadow: 0 12px 35px #213f3917;
+}
+#pages::after {
+  content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 14px;
+  background: linear-gradient(90deg, #213f3915, transparent); z-index: 5; pointer-events: none;
+}
+.pdf-page { position: absolute; left: 50%; top: 0; visibility: hidden; pointer-events: none; }
+.pdf-page.current-page { visibility: visible; pointer-events: auto; }
+.turn-sheet {
+  position: absolute; z-index: 6; pointer-events: none;
+  contain: layout style; transform: none;
+}
+.turn-sheet canvas { display: block; position: absolute; inset: 0; }
+.turn-back[hidden] { display: none; }
+#pages.is-turning::after { opacity: .45; }
+@media (max-width: 899px) {
+  #pages { width: calc(var(--page-width) + 16px); margin: 16px auto 32px;
+    background: linear-gradient(90deg, #e3e2d8, #f8f8f1 16px, transparent 16px); }
+  .pdf-page, #pages::after { left: 16px; }
+}
+@media (max-width: 650px) {
+  .page-navigation { gap: 8px; padding: 8px; }
+  #turnHandle { font-size: 11px; }
+}

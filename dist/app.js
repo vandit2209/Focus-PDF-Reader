@@ -2,10 +2,12 @@ import * as pdfjs from "./vendor/pdf.mjs";
 import {
   sentenceRanges,
   focusRange,
-  annotationRange,
   nextIndex,
   verticalIndex,
 } from "./reading.js";
+import { highlightRects } from "./highlight-geometry.js";
+import { pageWindow, comparePosition } from "./page-window.js";
+import { createBookTurn } from "./book-turn.js";
 pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.mjs";
 const $ = (id) => document.getElementById(id);
 const palette = {
@@ -30,8 +32,20 @@ const state = {
   ready: false,
   zoom: null,
   key: null,
-  observer: null,
+  current: 0,
+  desired: new Set(),
+  loading: null,
+  navigating: false,
+  legacy: null,
+  counts: [],
+  thumbDesired: new Set(),
+  thumbLoading: null,
+  layout: "single",
+  turnSlots: null,
+  turnSize: null,
 };
+try { state.layout = localStorage.getItem("margin:book-layout") === "spread" ? "spread" : "single"; } catch {}
+$("bookLayout").value = state.layout;
 let toastTimer,
   dragDepth = 0;
 function toast(message) {
@@ -50,7 +64,9 @@ function save() {
       state.key,
       JSON.stringify({
         marks: state.marks,
-        index: state.index,
+        position: state.words[state.index]?.page === state.current
+          ? positionOf(state.words[state.index]) : { page: state.current, offset: 0 },
+        legacy: state.legacy,
         mode: state.mode,
       }),
     );
@@ -60,27 +76,58 @@ function save() {
     );
   }
 }
+function positionOf(word) {
+  return word ? { page: word.page, offset: word.offset } : null;
+}
+function validPosition(p) {
+  return p && Number.isInteger(p.page) && p.page >= 0 && p.page < state.pages.length &&
+    Number.isInteger(p.offset) && p.offset >= 0;
+}
+function validMark(m) {
+  return ["highlight", "underline"].includes(m.type) && Object.hasOwn(palette, m.color);
+}
 function restore() {
   try {
     const saved = JSON.parse(localStorage.getItem(state.key));
-    if (!saved) return;
-    state.marks = (Array.isArray(saved.marks) ? saved.marks : []).filter(
-      (m) =>
-        Number.isInteger(m.start) &&
-        Number.isInteger(m.end) &&
-        m.start >= 0 &&
-        m.end >= m.start &&
-        m.end < state.words.length &&
-        ["highlight", "underline"].includes(m.type) &&
-        Object.hasOwn(palette, m.color),
-    );
-    state.index = Number.isInteger(saved.index)
-      ? Math.max(0, Math.min(state.words.length - 1, saved.index))
-      : 0;
-    state.mode = saved.mode === "sentence" ? "sentence" : "word";
-  } catch {
-    /* A stale or unavailable cache must never stop opening a PDF. */
+    const legacy = saved?.legacy || (!saved && JSON.parse(localStorage.getItem(state.key.replace(':v2:', ':v1:'))));
+    if (saved) {
+      state.marks = (Array.isArray(saved.marks) ? saved.marks : []).filter(m =>
+        validMark(m) && validPosition(m.start) && validPosition(m.end) && comparePosition(m.start, m.end) <= 0);
+      state.restorePosition = validPosition(saved.position) ? saved.position : null;
+    }
+    if (legacy) {
+      state.legacy = { ...legacy, marks: (Array.isArray(legacy.marks) ? legacy.marks : []).filter(m =>
+        validMark(m) && Number.isInteger(m.start) && m.start >= 0 && Number.isInteger(m.end) && m.end >= m.start) };
+    }
+    state.mode = (saved || legacy)?.mode === 'sentence' ? 'sentence' : 'word';
+  } catch { /* Unavailable or stale storage must never stop reading. */ }
+}
+// Old global word offsets are resolved only when their preceding pages are known.
+// Keep unresolved data intact rather than forcing a whole-document text scan.
+function migrateLegacy() {
+  if (!state.legacy) return;
+  function locate(index) {
+    if (!Number.isInteger(index) || index < 0) return null;
+    for (let page = 0; page < state.counts.length; page++) {
+      const count = state.counts[page];
+      if (count === undefined) return null;
+      if (index < count) return { page, offset: index };
+      index -= count;
+    }
+    return null;
   }
+  state.legacy.marks = state.legacy.marks.filter(m => {
+    const start = locate(m.start), end = locate(m.end);
+    if (!start || !end) return true;
+    state.marks.push({ ...m, start, end });
+    return false;
+  });
+  const position = locate(state.legacy.index);
+  if (position && !state.userMoved) {
+    state.restorePosition = position;
+    state.legacy.index = null;
+  }
+  if (!state.legacy.marks.length && state.legacy.index == null) state.legacy = null;
 }
 function updateControls() {
   for (const id of [
@@ -90,7 +137,7 @@ function updateControls() {
     "sentenceMode",
     "undoButton",
   ])
-    $(id).disabled = !state.ready || !state.words.length;
+    $(id).disabled = !state.ready || state.navigating || !state.pages[state.current]?.wordIds.length;
   $("undoButton").disabled ||= !state.marks.length;
   $("highlightButton").classList.toggle(
     "active",
@@ -108,88 +155,128 @@ function updateControls() {
   $("annotationCount").textContent =
     `${state.marks.length} ${state.marks.length === 1 ? "mark" : "marks"}`;
 }
+function spreadStart(index = state.current) {
+  return state.layout === 'spread' ? index - index % 2 : index;
+}
+function visiblePages(index = state.current) {
+  const start = spreadStart(index);
+  return state.layout === 'spread' ? [start, start + 1].filter(i => i < state.pages.length) : [index];
+}
+function pageTarget(direction) {
+  return spreadStart() + direction * (state.layout === 'spread' ? 2 : 1);
+}
+function cacheWindow(target, previous = null) {
+  const required = [...visiblePages(target), ...(previous === null ? [] : visiblePages(previous))];
+  return [...new Set([...required, ...pageWindow(target, state.pages.length)])].slice(0, 5);
+}
 function layoutPages() {
-  const available = Math.max(
-    180,
-    $("viewport").clientWidth - (innerWidth < 650 ? 32 : 64),
-  );
+  const spread = state.layout === 'spread';
+  $("pages").classList.toggle('two-sided', spread);
+  const available = Math.max(100,
+    ($("viewport").clientWidth - (innerWidth < 900 ? 48 : 64)) / (spread || innerWidth >= 900 ? 2 : 1));
+  const visible = visiblePages().map(i => state.pages[i]).filter(p => p?.shell);
+  const active = state.pages[state.current];
+  const baseWidth = Math.max(...visible.map(p => p.width), active?.width || 1);
+  const baseHeight = Math.max(...visible.map(p => p.height), active?.height || 1);
+  const scale = state.zoom ?? Math.min(available / baseWidth, 1.2);
+  const size = state.turnSize || { width: baseWidth * scale, height: baseHeight * scale };
   for (const p of state.pages) {
-    p.scale = state.zoom ?? Math.min(available / p.width, 1.2);
+    if (!p.shell) continue;
+    p.scale = spread || state.turnSize
+      ? Math.min(size.width / p.width, size.height / p.height)
+      : state.zoom ?? Math.min(available / p.width, 1.2);
     p.shell.style.width = `${p.width * p.scale}px`;
     p.shell.style.height = `${p.height * p.scale}px`;
     p.inner.style.transform = `scale(${p.scale})`;
-    if (
-      p.rendered &&
-      p.shell.getBoundingClientRect().bottom > 0 &&
-      p.shell.getBoundingClientRect().top < innerHeight
-    )
+    if (p.rendered && p.shell.getBoundingClientRect().bottom > 0 && p.shell.getBoundingClientRect().top < innerHeight)
       void renderCanvas(p, state.generation);
   }
-  $("zoomLabel").textContent = state.zoom
-    ? `${Math.round(state.zoom * 100)}%`
-    : "Fit";
+  if (active?.shell) {
+    $("pages").style.setProperty('--page-width', `${size.width}px`);
+    $("pages").style.setProperty('--page-height', `${size.height}px`);
+    $("pages").style.setProperty('--spine-x', `${spread || innerWidth >= 900 ? size.width : 16}px`);
+  }
+  $("zoomLabel").textContent = state.zoom ? `${Math.round(state.zoom * 100)}%` : "Fit";
 }
 function drawRange(start, end, type, color, extra) {
-  for (let i = start; i <= end; i++) {
-    const word = state.words[i];
-    if (!word) continue;
-    for (const r of word.rects) {
-      const node = document.createElement("div");
-      node.className = `mark ${type} ${extra || ""}`;
-      Object.assign(node.style, {
-        left: `${r.x * 100}%`,
-        top: `${r.y * 100}%`,
-        width: `${r.w * 100}%`,
-        height: `${r.h * 100}%`,
-        background: palette[color] || "",
-      });
-      state.pages[word.page].marks.append(node);
-    }
+  const continuous =
+    type === "highlight" || (type === "focus" && state.mode === "sentence");
+  const rects = continuous
+    ? highlightRects(state.words, start, end, state.pages)
+    : state.words
+        .slice(start, end + 1)
+        .flatMap((word) => word.rects.map((r) => ({ page: word.page, ...r })));
+  for (const r of rects) {
+    const node = document.createElement("div");
+    node.className = `mark ${type} ${extra || ""}`;
+    Object.assign(node.style, {
+      left: `${r.x * 100}%`,
+      top: `${r.y * 100}%`,
+      width: `${r.w * 100}%`,
+      height: `${r.h * 100}%`,
+      background: palette[color] || "",
+    });
+    state.pages[r.page].marks.append(node);
   }
 }
+function anchoredRange(start, end) {
+  const indices = state.words.flatMap((w, i) =>
+    comparePosition(positionOf(w), start) >= 0 && comparePosition(positionOf(w), end) <= 0 ? [i] : []);
+  return indices.length ? [indices[0], indices.at(-1)] : null;
+}
+function pendingRange() {
+  const focus = focusRange(state.index, state.mode, state.sentences);
+  const hereStart = positionOf(state.words[focus[0]]), hereEnd = positionOf(state.words[focus[1]]);
+  return [comparePosition(state.pending.start, hereStart) < 0 ? state.pending.start : hereStart,
+    comparePosition(state.pending.end, hereEnd) > 0 ? state.pending.end : hereEnd];
+}
 function paint() {
-  for (const p of state.pages) p.marks.replaceChildren();
-  for (const m of state.marks)
-    drawRange(m.start, m.end, m.type, m.color, "saved");
-  if (state.words.length) {
+  for (const p of state.pages) p.marks?.replaceChildren();
+  for (const m of state.marks) {
+    const range = anchoredRange(m.start, m.end);
+    if (range) drawRange(...range, m.type, m.color, "saved");
+  }
+  if (state.words.length && state.pages[state.current]?.wordIds.length) {
     const focus = focusRange(state.index, state.mode, state.sentences);
     drawRange(...focus, "focus");
     if (state.pending) {
-      const range = annotationRange(
-        state.pending.anchor,
-        state.index,
-        state.mode,
-        state.sentences,
-      );
-      drawRange(...range, state.pending.type, state.color, "preview");
+      const range = anchoredRange(...pendingRange());
+      if (range) drawRange(...range, state.pending.type, state.color, "preview");
     }
   }
   updateControls();
 }
 function updatePosition() {
   const word = state.words[state.index];
-  if (!word) return;
-  $("position").textContent = `Page ${word.page + 1} of ${state.pages.length}`;
-  for (const button of $("pageList").children)
-    button.classList.toggle(
-      "active",
-      Number(button.dataset.page) === word.page,
-    );
-  status(
-    state.pending
-      ? `${state.pending.type === "highlight" ? "Highlight" : "Underline"} preview · move to the end, then Ctrl+${state.pending.type === "highlight" ? "H" : "U"} to finish · Esc to cancel`
-      : `${state.mode === "word" ? "Word" : "Sentence"} focus · ${word.text.slice(0, 65)} · Arrow keys to move`,
-  );
+  $("position").textContent = `Page ${state.current + 1} of ${state.pages.length}`;
+  if (document.activeElement !== $("pageNumber")) $("pageNumber").value = state.current + 1;
+  $("pageNumber").max = state.pages.length;
+  $("previousPage").disabled = !state.ready || state.navigating || pageTarget(-1) < 0;
+  $("nextPage").disabled = !state.ready || state.navigating || pageTarget(1) >= state.pages.length;
+  $("turnHandle").setAttribute("aria-disabled", String(!state.ready || state.navigating || pageTarget(1) >= state.pages.length));
+  $("bookLayout").disabled = !state.ready || state.navigating;
+  for (const button of $("pageList").querySelectorAll('.page-link')) {
+    const active = Number(button.dataset.page) === state.current;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-current', active ? 'page' : 'false');
+  }
+  status(state.pending
+    ? `${state.pending.type === 'highlight' ? 'Highlight' : 'Underline'} preview · move to the end, then Ctrl+${state.pending.type === 'highlight' ? 'H' : 'U'} to finish · Esc to cancel`
+    : word && word.page === state.current
+      ? `${state.mode === 'word' ? 'Word' : 'Sentence'} focus · ${word.text.slice(0, 65)} · Arrow keys to move`
+      : 'No selectable text on this page · use the page controls to continue.');
 }
 function keepVisible() {
-  if (!state.words.length) return;
+  if (!state.words.length || !state.pages[state.current]?.wordIds.length) return;
   const viewport = $("viewport"),
     viewBox = viewport.getBoundingClientRect();
+  const visibleTop = viewBox.top + document.querySelector(".page-navigation").offsetHeight;
   const [start, end] = focusRange(state.index, state.mode, state.sentences);
   const boxes = [];
   for (let i = start; i <= end; i++) {
     const word = state.words[i],
       page = state.pages[word.page];
+    if (word.page !== state.current) continue;
     const pageBox = page.shell.getBoundingClientRect();
     for (const r of word.rects)
       boxes.push({
@@ -199,6 +286,7 @@ function keepVisible() {
         right: pageBox.left + (r.x + r.w) * page.width * page.scale,
       });
   }
+  if (!boxes.length) return;
   const top = Math.min(...boxes.map((b) => b.top)),
     bottom = Math.max(...boxes.map((b) => b.bottom));
   const left = Math.min(...boxes.map((b) => b.left)),
@@ -209,9 +297,9 @@ function keepVisible() {
   );
   if (bottom - top > viewport.clientHeight - 16) {
     // Long or cross-page sentences start at their leading word; the rest can be scrolled.
-    viewport.scrollTop += boxes[0].top - viewBox.top - 16;
-  } else if (top < viewBox.top + margin)
-    viewport.scrollTop += top - viewBox.top - margin;
+    viewport.scrollTop += boxes[0].top - visibleTop - 16;
+  } else if (top < visibleTop + margin)
+    viewport.scrollTop += top - visibleTop - margin;
   else if (bottom > viewBox.bottom - margin)
     viewport.scrollTop += bottom - viewBox.bottom + margin;
   if (right - left > viewport.clientWidth - 30)
@@ -222,11 +310,19 @@ function keepVisible() {
     viewport.scrollLeft += right - viewBox.right + 15;
 }
 function setIndex(index, scroll = true) {
-  if (!state.ready || !state.words.length) return;
-  state.index = Math.max(0, Math.min(state.words.length - 1, index));
+  if (!state.ready || !state.words.length || state.navigating) return;
+  index = Math.max(0, Math.min(state.words.length - 1, index));
+  const word = state.words[index];
+  state.userMoved = true;
+  if (word.page !== state.current) {
+    void navigatePage(word.page, { position: positionOf(word), scroll });
+    return;
+  }
+  state.index = index;
   paint();
   updatePosition();
   if (scroll) keepVisible();
+  save();
 }
 function setMode(mode) {
   state.mode = mode;
@@ -236,19 +332,17 @@ function setMode(mode) {
   save();
 }
 function toggleMark(type) {
-  if (!state.ready || !state.words.length) return;
+  if (!state.ready || state.navigating || !state.pages[state.current]?.wordIds.length) return;
   if (state.pending?.type === type) {
-    const [start, end] = annotationRange(
-      state.pending.anchor,
-      state.index,
-      state.mode,
-      state.sentences,
-    );
+    const [start, end] = pendingRange();
     state.marks.push({ start, end, type, color: state.color });
     state.pending = null;
     state.redo = [];
     save();
-  } else state.pending = { anchor: state.index, type };
+  } else {
+    const [start, end] = focusRange(state.index, state.mode, state.sentences);
+    state.pending = { start: positionOf(state.words[start]), end: positionOf(state.words[end]), type };
+  }
   paint();
   updatePosition();
 }
@@ -272,6 +366,7 @@ async function renderCanvas(p, generation) {
   const ratio = Math.min(4, (devicePixelRatio || 1) * Math.max(1, p.scale));
   if ((p.rendered && p.quality >= ratio) || p.rendering) return;
   p.rendering = true;
+  const canvas = p.canvas;
   try {
     p.canvas.width = Math.ceil(p.width * ratio);
     p.canvas.height = Math.ceil(p.height * ratio);
@@ -281,14 +376,14 @@ async function renderCanvas(p, generation) {
       transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0],
     });
     await p.renderTask.promise;
-    if (generation === state.generation) {
+    if (generation === state.generation && p.canvas === canvas) {
       p.rendered = true;
       p.quality = ratio;
       p.shell.dataset.rendered = "true";
     }
   } catch (error) {
     if (
-      generation === state.generation &&
+      generation === state.generation && p.canvas === canvas &&
       error.name !== "RenderingCancelledException"
     ) {
       toast(`Page ${p.number} could not render: ${error.message}`);
@@ -297,9 +392,17 @@ async function renderCanvas(p, generation) {
     p.rendering = false;
   }
 }
-function extractWords(p, textLayer) {
+function extractWords(p, textLayer, content) {
+  const items = content.items.filter((item) => typeof item.str === "string");
   const parent = p.inner.getBoundingClientRect();
-  for (const span of textLayer.textDivs) {
+  for (const [itemIndex, span] of textLayer.textDivs.entries()) {
+    const tx = pdfjs.Util.transform(
+      p.viewport.transform,
+      items[itemIndex].transform,
+    );
+    const baseline = tx[5] / p.height,
+      em = Math.hypot(tx[2], tx[3]) / p.height;
+    const horizontal = Math.abs(tx[1]) < Math.hypot(tx[0], tx[1]) * 0.05;
     const node = span.firstChild;
     if (!node || node.nodeType !== Node.TEXT_NODE) continue;
     for (const match of node.textContent.matchAll(/\S+/gu)) {
@@ -315,9 +418,18 @@ function extractWords(p, textLayer) {
           h: r.height / parent.height,
         }));
       if (rects.length) {
-        const id = state.words.length;
-        state.words.push({ text: match[0], page: p.number - 1, rects, span });
-        p.wordIds.push(id);
+        const id = p.words.length;
+        p.words.push({
+          offset: id,
+          text: match[0],
+          page: p.number - 1,
+          rects,
+          span,
+          baseline,
+          em,
+          horizontal,
+        });
+
       }
     }
   }
@@ -369,6 +481,461 @@ async function askPassword(updatePassword, reason, generation) {
     { once: true },
   );
 }
+const book = createBookTurn($("pages"), () => matchMedia('(prefers-reduced-motion: reduce)').matches);
+function rebuildWords() {
+  const selected = positionOf(state.words[state.index]);
+  state.words = [];
+  for (const p of state.pages) {
+    p.wordIds = [];
+    for (const w of p.words) {
+      p.wordIds.push(state.words.length);
+      state.words.push(w);
+    }
+  }
+  // Segment separately across cache gaps so unrelated pages never form a sentence.
+  state.sentences = [];
+  let start = 0;
+  for (let i = 1; i <= state.words.length; i++) {
+    if (i === state.words.length || state.words[i].page > state.words[i - 1].page + 1) {
+      state.sentences.push(...sentenceRanges(state.words.slice(start, i)).map(([a, b]) => [a + start, b + start]));
+      start = i;
+    }
+  }
+  const index = selected ? state.words.findIndex(w => w.page === selected.page && w.offset === selected.offset) : -1;
+  state.index = index >= 0 ? index : (state.pages[state.current]?.wordIds[0] ?? 0);
+}
+function applyRestoredPosition() {
+  const pos = state.restorePosition;
+  if (!pos || state.userMoved) return;
+  const p = state.pages[pos.page];
+  if (!p?.loaded) return;
+  state.current = pos.page;
+  state.index = p.wordIds[Math.min(pos.offset, p.wordIds.length - 1)] ?? 0;
+  state.restorePosition = null;
+  state.desired = new Set(cacheWindow(state.current));
+  showCurrent();
+}
+function showCurrent() {
+  for (const direction of [-1, 1]) {
+    let edge = $("pages").querySelector(`[data-turn-direction="${direction}"]`);
+    if (!edge) {
+      edge = document.createElement('div');
+      edge.className = `page-turn-edge ${direction < 0 ? 'previous' : 'next'}`;
+      edge.dataset.turnDirection = direction;
+      edge.setAttribute('aria-hidden', 'true');
+      $("pages").append(edge);
+    }
+    const target = pageTarget(direction);
+    edge.hidden = !state.ready || target < 0 || target >= state.pages.length;
+  }
+  const visible = state.turnSlots || (state.layout === 'spread'
+    ? { left: spreadStart(), right: spreadStart() + 1 }
+    : { left: null, right: state.current });
+  for (const p of state.pages) if (p.shell) {
+    const index = p.number - 1;
+    const active = index === state.current;
+    const shown = index === visible.left || index === visible.right;
+    p.shell.classList.toggle('current-page', active);
+    p.shell.classList.toggle('visible-page', shown);
+    p.shell.classList.toggle('left-page', index === visible.left);
+    p.shell.classList.toggle('right-page', index === visible.right);
+    p.shell.setAttribute('aria-hidden', String(!shown));
+    p.shell.inert = !shown || state.navigating;
+  }
+  layoutPages();
+}
+function releasePage(p) {
+  p.renderTask?.cancel();
+  p.textLayer?.cancel();
+  p.shell?.remove();
+  if (p.canvas) p.canvas.width = p.canvas.height = 0;
+  Object.assign(p, { shell: null, inner: null, canvas: null, marks: null, textLayer: null,
+    words: [], wordIds: [], loaded: false, rendered: false, quality: 0, renderTask: null });
+  if (!p.thumbTask) p.pdfPage?.cleanup();
+  p.pdfPage = null;
+}
+function evictPages() {
+  for (const p of state.pages) if (p.shell && !state.desired.has(p.number - 1)) releasePage(p);
+  rebuildWords();
+}
+async function loadPage(p, generation) {
+  if (p.loaded) return;
+  if (p.shell) releasePage(p);
+  const pdf = state.pdf;
+  const pdfPage = await pdf.getPage(p.number);
+  if (generation !== state.generation) return;
+  const viewport = pdfPage.getViewport({ scale: 1.35 });
+  const shell = document.createElement('section');
+  shell.className = 'pdf-page';
+  shell.dataset.page = p.number - 1;
+  shell.setAttribute('aria-label', `Page ${p.number}`);
+  const inner = document.createElement('div');
+  inner.className = 'page-inner';
+  Object.assign(inner.style, { width: `${viewport.width}px`, height: `${viewport.height}px` });
+  inner.style.setProperty('--scale-factor', viewport.scale);
+  inner.style.setProperty('--total-scale-factor', viewport.scale);
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  const layer = document.createElement('div');
+  layer.className = 'textLayer';
+  const marks = document.createElement('div');
+  marks.className = 'marks-layer';
+  marks.setAttribute('aria-hidden', 'true');
+  inner.append(canvas, layer, marks);
+  shell.append(inner);
+  $("pages").append(shell);
+  Object.assign(p, { pdfPage, viewport, width: viewport.width, height: viewport.height,
+    shell, inner, canvas, marks, scale: 1, words: [] });
+  showCurrent();
+  // Hidden neighbors still have layout so PDF.js character ranges stay accurate.
+  const content = await pdfPage.getTextContent();
+  if (generation !== state.generation) return;
+  p.textLayer = new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport });
+  await p.textLayer.render();
+  if (generation !== state.generation) return;
+  extractWords(p, p.textLayer, content);
+  state.counts[p.number - 1] = p.words.length;
+  if (!p.words.length) {
+    const message = document.createElement('div');
+    message.className = 'page-message';
+    message.textContent = 'This page has no selectable text. Reading focus and text marks need an OCR text layer.';
+    shell.append(message);
+  }
+  inner.addEventListener('click', e => {
+    const id = hitWord(p, e);
+    if (id >= 0) {
+      setIndex(id, false);
+      $("viewport").focus({ preventScroll: true });
+    }
+  });
+  inner.addEventListener('mousemove', e => {
+    if (!state.pending || !state.ready) return;
+    const id = hitWord(p, e);
+    if (id >= 0 && id !== state.index) setIndex(id, false);
+  });
+  await renderCanvas(p, generation);
+  if (generation !== state.generation) return;
+  p.loaded = true;
+  shell.dataset.loaded = 'true';
+  rebuildWords();
+  migrateLegacy();
+  applyRestoredPosition();
+  paint();
+}
+async function warmPages() {
+  if (state.loading) return state.loading;
+  const generation = state.generation;
+  const work = async () => {
+    while (generation === state.generation) {
+      evictPages();
+      const next = [...state.desired].sort((a, b) => Math.abs(a - state.current) - Math.abs(b - state.current))
+        .find(i => !state.pages[i].loaded);
+      if (next === undefined) break;
+      await loadPage(state.pages[next], generation);
+    }
+  };
+  const promise = work().catch(error => {
+    if (generation === state.generation) toast(`Page could not load: ${error.message}. Try opening it again.`);
+  }).finally(() => {
+    if (generation === state.generation) {
+      state.loading = null;
+      updatePosition();
+    }
+  });
+  state.loading = promise;
+  return promise;
+}
+async function navigatePage(target, options = {}) {
+  if (!state.ready || state.navigating || target < 0 || target >= state.pages.length) return;
+  state.userMoved = true;
+  state.restorePosition = null;
+  const generation = state.generation, previous = state.current;
+  const previousPosition = positionOf(state.words[state.index]);
+  const previousScroll = { top: $("viewport").scrollTop, left: $("viewport").scrollLeft };
+  const backwards = target < previous;
+  const turning = spreadStart(target) !== spreadStart(previous);
+  let cancelled = false;
+  state.navigating = true;
+  if (turning) state.turnSize = {
+    width: parseFloat($("pages").style.getPropertyValue('--page-width')),
+    height: parseFloat($("pages").style.getPropertyValue('--page-height')),
+  };
+  updatePosition();
+  updateControls();
+  try {
+    // Both spreads fit in four slots, leaving one neighbor within the five-page budget.
+    state.desired = new Set(cacheWindow(target, previous));
+    await warmPages();
+    if (generation !== state.generation) return;
+    const to = state.pages[target];
+    if (!to.loaded) throw Error(`Page ${target + 1} is unavailable`);
+    if (turning) {
+      const spread = state.layout === 'spread';
+      const previousStart = spreadStart(previous), nextStart = spreadStart(target);
+      const fromLeaf = spread ? state.pages[previousStart + 1] : state.pages[previous];
+      const toLeaf = spread ? state.pages[nextStart + 1] : to;
+      const backPage = spread ? state.pages[backwards ? previousStart : nextStart] : null;
+      // A zoom may still be refining a cached canvas. Snapshot only complete pages.
+      await Promise.all([fromLeaf, toLeaf, backPage].filter(Boolean).map(p => p.renderTask?.promise.catch(() => {})));
+      if (generation !== state.generation) return;
+      book.prepare(fromLeaf || null, toLeaf || null, backwards, {
+        ...state.turnSize, backPage,
+        corner: options.drag?.corner || 'bottom', originY: options.drag?.originY ?? 1,
+      });
+      state.turnSlots = spread
+        ? { left: backwards ? nextStart : previousStart, right: backwards ? previousStart + 1 : nextStart + 1 }
+        : { left: null, right: backwards ? previous : target };
+      showCurrent();
+      $("viewport").scrollTop = 0;
+      $("viewport").scrollLeft = 0;
+      if (options.drag) {
+        options.drag.ready = true;
+        book.seek(options.drag.progress, { y: options.drag.y, corner: options.drag.corner });
+        await options.drag.released;
+        if (generation !== state.generation) return;
+        book.seek(options.drag.progress, { y: options.drag.y, corner: options.drag.corner });
+        await book.finish(options.drag.commit);
+        if (!options.drag.commit) { target = previous; cancelled = true; }
+      } else await book.finish(true);
+    }
+    if (generation !== state.generation) return;
+    state.current = target;
+    state.turnSlots = null;
+    state.turnSize = null;
+    showCurrent();
+    state.index = cancelled
+      ? state.pages[previous].wordIds[previousPosition?.offset ?? 0] ?? 0
+      : options.position
+      ? to.wordIds[Math.min(options.position.offset, to.wordIds.length - 1)] ?? 0
+      : options.lastWord ? to.wordIds.at(-1) ?? 0 : state.pages[target].wordIds[0] ?? 0;
+    state.desired = new Set(cacheWindow(target));
+    paint();
+    if (cancelled) {
+      $("viewport").scrollTop = previousScroll.top;
+      $("viewport").scrollLeft = previousScroll.left;
+    } else if (options.scroll !== false) keepVisible();
+    save();
+    scrollSidebarToPage(target);
+  } catch (error) {
+    if (generation === state.generation) {
+      book.clear();
+      state.current = previous;
+      state.turnSlots = null;
+      state.turnSize = null;
+      state.desired = new Set(cacheWindow(previous));
+      toast(error.message);
+    }
+  } finally {
+    if (generation === state.generation) {
+      state.navigating = false;
+      showCurrent();
+      updatePosition();
+      updateControls();
+      void warmPages();
+      $("viewport").focus({ preventScroll: true });
+    }
+  }
+}
+const THUMB_ROW = 158;
+function buildPageList() {
+  const spacer = document.createElement('div');
+  spacer.className = 'page-list-spacer';
+  spacer.style.height = `${state.pages.length * THUMB_ROW}px`;
+  $("pageList").replaceChildren(spacer);
+  scrollSidebarToPage(state.current);
+}
+function scrollSidebarToPage(index) {
+  const list = $("pageList");
+  if (index * THUMB_ROW < list.scrollTop || (index + 1) * THUMB_ROW > list.scrollTop + list.clientHeight)
+    list.scrollTop = Math.max(0, index * THUMB_ROW - THUMB_ROW);
+  requestThumbnails();
+}
+function requestThumbnails() {
+  if (!state.pdf || !$("pageList").clientHeight) return;
+  const first = Math.min(state.pages.length - 1, Math.floor($("pageList").scrollTop / THUMB_ROW));
+  const start = Math.max(0, Math.min(first, state.pages.length - 5));
+  state.thumbDesired = new Set(Array.from({ length: Math.min(5, state.pages.length) }, (_, i) => start + i));
+  for (const p of state.pages) {
+    if (p.button && !state.thumbDesired.has(p.number - 1)) {
+      p.thumbTask?.cancel();
+      p.button.remove();
+      p.button = null;
+      if (p.thumbnail) p.thumbnail.width = p.thumbnail.height = 0;
+      p.thumbnail = null;
+    }
+  }
+  for (const i of state.thumbDesired) {
+    const p = state.pages[i];
+    if (p.button) continue;
+    const button = document.createElement('button');
+    button.className = 'page-link';
+    button.dataset.page = i;
+    button.style.top = `${i * THUMB_ROW}px`;
+    button.setAttribute('aria-label', `Page ${i + 1}`);
+    const preview = document.createElement('div');
+    preview.className = 'thumbnail';
+    preview.textContent = i + 1;
+    const label = document.createElement('span');
+    label.textContent = `Page ${i + 1}`;
+    button.append(preview, label);
+    button.onclick = () => void navigatePage(i);
+    $("pageList").firstChild.append(button);
+    p.button = button;
+  }
+  if (state.ready) updatePosition();
+  void warmThumbnails();
+}
+async function warmThumbnails() {
+  if (state.thumbLoading) return;
+  const generation = state.generation, pdf = state.pdf;
+  state.thumbLoading = true;
+  try {
+    while (generation === state.generation) {
+      const i = [...state.thumbDesired].find(i => !state.pages[i].thumbnail && !state.pages[i].thumbFailed);
+      if (i === undefined) break;
+      const p = state.pages[i], button = p.button;
+      const pdfPage = await pdf.getPage(i + 1);
+      if (generation !== state.generation) return;
+      if (button !== p.button) continue;
+      const base = pdfPage.getViewport({ scale: 1 });
+      const viewport = pdfPage.getViewport({ scale: Math.min(108 / base.width, 116 / base.height) * Math.min(devicePixelRatio || 1, 2) });
+      const canvas = document.createElement('canvas');
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      p.thumbnail = canvas;
+      try {
+        p.thumbTask = pdfPage.render({ canvasContext: canvas.getContext('2d'), viewport });
+        await p.thumbTask.promise;
+        if (generation === state.generation && button === p.button) {
+          button.querySelector('.thumbnail').replaceChildren(canvas);
+          button.dataset.rendered = 'true';
+        }
+      } catch (error) {
+        if (error.name !== 'RenderingCancelledException' && generation === state.generation) {
+          p.thumbFailed = true;
+          button.querySelector('.thumbnail').textContent = 'Preview unavailable';
+        }
+      } finally {
+        p.thumbTask = null;
+        if (!p.shell) pdfPage.cleanup();
+      }
+    }
+  } catch (error) {
+    if (generation === state.generation) toast(`Preview could not load: ${error.message}`);
+  } finally {
+    if (generation === state.generation) state.thumbLoading = null;
+  }
+}
+$("pageList").addEventListener('scroll', requestThumbnails, { passive: true });
+$("previousPage").onclick = () => void navigatePage(pageTarget(-1));
+$("nextPage").onclick = () => void navigatePage(pageTarget(1));
+$("pageNumber").onchange = e => {
+  const page = Number(e.target.value);
+  if (Number.isInteger(page) && page >= 1 && page <= state.pages.length) void navigatePage(page - 1);
+  else e.target.value = state.current + 1;
+};
+$("bookLayout").onchange = async e => {
+  if (state.navigating) return;
+  state.layout = e.target.value === 'spread' ? 'spread' : 'single';
+  try { localStorage.setItem('margin:book-layout', state.layout); } catch {}
+  state.desired = new Set(cacheWindow(state.current));
+  showCurrent();
+  updatePosition();
+  await warmPages();
+  showCurrent();
+  keepVisible();
+  $("viewport").focus({ preventScroll: true });
+};
+let drag = null, pendingDrag = null, suppressTurnClick = false;
+function cancelPendingDrag() {
+  if (!pendingDrag) return;
+  clearTimeout(pendingDrag.timer);
+  pendingDrag = null;
+}
+function beginDrag(e, direction, originY, capture = e.currentTarget) {
+  const target = pageTarget(direction);
+  if (e.button !== 0 || state.navigating || !state.ready || target < 0 || target >= state.pages.length) return;
+  e.preventDefault();
+  cancelPendingDrag();
+  suppressTurnClick = true;
+  capture.setPointerCapture(e.pointerId);
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  const bounds = $("pages").getBoundingClientRect();
+  drag = { startX: e.clientX, startY: e.clientY, startedAt: performance.now(), moved: false, direction, pointerId: e.pointerId,
+    width: parseFloat($("pages").style.getPropertyValue('--page-width')),
+    pageTop: bounds.top, height: bounds.height, originY, y: originY,
+    corner: originY < .5 ? 'top' : 'bottom',
+    tapToTurn: capture === $("turnHandle") || Boolean(e.target.closest('.page-turn-edge')),
+    progress: .035, ready: false, released, release, commit: false };
+  void navigatePage(target, { drag });
+}
+$("turnHandle").addEventListener('pointerdown', e => beginDrag(e, 1, 1));
+$("pages").addEventListener('pointerdown', e => {
+  suppressTurnClick = false;
+  cancelPendingDrag();
+  const edge = e.target.closest('.page-turn-edge');
+  const leaf = e.target.closest('.visible-page');
+  const bounds = $("pages").getBoundingClientRect();
+  const originY = (e.clientY - bounds.top) / bounds.height;
+  if (originY < 0 || originY > 1) return;
+  if (edge) {
+    beginDrag(e, Number(edge.dataset.turnDirection), originY);
+  } else if (leaf && e.pointerType === 'mouse' && e.button === 0 && !state.pending && !state.navigating && state.ready) {
+    // Delay page-body grabs so ordinary word clicks keep their reading behavior.
+    const direction = leaf.classList.contains('left-page') ? -1 : 1;
+    pendingDrag = { event: e, direction, originY, timer: setTimeout(() => {
+      const pending = pendingDrag;
+      if (pending) beginDrag(pending.event, pending.direction, pending.originY, $("pages"));
+    }, 180) };
+  }
+});
+$("pages").addEventListener('click', e => {
+  if (!suppressTurnClick) return;
+  e.preventDefault();
+  e.stopPropagation();
+  suppressTurnClick = false;
+}, true);
+window.addEventListener('pointermove', e => {
+  const pending = pendingDrag;
+  if (!pending || e.pointerId !== pending.event.pointerId) return;
+  const dx = e.clientX - pending.event.clientX, dy = e.clientY - pending.event.clientY;
+  if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+    beginDrag(pending.event, pending.direction, pending.originY, $("pages"));
+    moveDrag(e);
+  } else if (Math.abs(dy) > 8) cancelPendingDrag();
+});
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => {
+  if (pendingDrag?.event.pointerId === e.pointerId) cancelPendingDrag();
+});
+window.addEventListener('blur', () => {
+  cancelPendingDrag();
+  if (drag) releaseDrag({ pointerId: drag.pointerId, type: 'pointercancel' });
+});
+function moveDrag(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  drag.moved ||= Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 6;
+  drag.progress = Math.max(0, Math.min(1, drag.direction * (drag.startX - e.clientX) / (2 * drag.width)));
+  drag.y = Math.max(-.25, Math.min(1.25, (e.clientY - drag.pageTop) / drag.height));
+  if (e.currentTarget === $("turnHandle")) drag.y = drag.originY;
+  if (drag.ready) book.seek(drag.progress, { y: drag.y, corner: drag.corner });
+}
+function releaseDrag(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const tap = drag.tapToTurn && !drag.moved && performance.now() - drag.startedAt < 450;
+  drag.commit = e.type === 'pointerup' && (drag.progress > 0.10 || tap);
+  drag.release();
+  drag = null;
+}
+for (const element of [$("turnHandle"), $("pages")]) {
+  element.addEventListener('pointermove', moveDrag);
+  element.addEventListener('pointerup', releaseDrag);
+  element.addEventListener('pointercancel', releaseDrag);
+  element.addEventListener('lostpointercapture', releaseDrag);
+}
+$("turnHandle").onclick = e => { if (e.detail === 0) void navigatePage(pageTarget(1)); };
+
 async function openPDF(file) {
   if (!file) return;
   if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
@@ -378,8 +945,10 @@ async function openPDF(file) {
   save();
   const generation = ++state.generation;
   state.ready = false;
-  state.observer?.disconnect();
-  for (const p of state.pages) p.renderTask?.cancel();
+  cancelPendingDrag();
+  if (drag) { drag.commit = false; drag.release(); drag = null; }
+  book.clear();
+  for (const p of state.pages) { p.renderTask?.cancel(); p.thumbTask?.cancel(); p.textLayer?.cancel(); }
   if ($("passwordDialog").open) $("passwordDialog").close("cancel");
   await state.task?.destroy();
   if (generation !== state.generation) return;
@@ -393,10 +962,14 @@ async function openPDF(file) {
     index: 0,
     key: null,
     pdf: null,
+    current: 0, desired: new Set(), loading: null, navigating: false, turnSlots: null, turnSize: null,
+    thumbDesired: new Set(), thumbLoading: null, counts: [], legacy: null,
+    restorePosition: null, userMoved: false,
   });
   $("welcome").hidden = true;
   $("reader").hidden = false;
   $("pages").replaceChildren();
+  $("viewport").scrollTop = 0;
   $("pageList").replaceChildren();
   $("fileName").textContent = file.name;
   $("fileInfo").textContent = "Opening document…";
@@ -420,120 +993,25 @@ async function openPDF(file) {
     const pdf = await state.task.promise;
     if (generation !== state.generation) return;
     state.pdf = pdf;
-    state.key = `margin:v1:${pdf.fingerprints[0]}`;
+    state.pages = Array.from({ length: pdf.numPages }, (_, i) => ({ number: i + 1, wordIds: [], words: [] }));
+    state.key = `margin:v2:${pdf.fingerprints[0]}`;
     $("pageCount").textContent = pdf.numPages;
-    state.observer = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries)
-          if (e.isIntersecting) {
-            const p = state.pages[Number(e.target.dataset.page)];
-            if (p) void renderCanvas(p, generation);
-          }
-      },
-      { root: $("viewport"), rootMargin: "900px 0px" },
-    );
-    for (let number = 1; number <= pdf.numPages; number++) {
-      if (generation !== state.generation) return;
-      status(`Preparing page ${number} of ${pdf.numPages}…`);
-      const pdfPage = await pdf.getPage(number);
-      if (generation !== state.generation) return;
-      const viewport = pdfPage.getViewport({ scale: 1.35 });
-      const shell = document.createElement("section");
-      shell.className = "pdf-page";
-      shell.dataset.page = number - 1;
-      shell.setAttribute("aria-label", `Page ${number}`);
-      const inner = document.createElement("div");
-      inner.className = "page-inner";
-      Object.assign(inner.style, {
-        width: `${viewport.width}px`,
-        height: `${viewport.height}px`,
-      });
-      inner.style.setProperty("--scale-factor", viewport.scale);
-      inner.style.setProperty("--total-scale-factor", viewport.scale);
-      const canvas = document.createElement("canvas");
-      canvas.setAttribute("aria-hidden", "true");
-      const layer = document.createElement("div");
-      layer.className = "textLayer";
-      const marks = document.createElement("div");
-      marks.className = "marks-layer";
-      marks.setAttribute("aria-hidden", "true");
-      inner.append(canvas, layer, marks);
-      shell.append(inner);
-      $("pages").append(shell);
-      const p = {
-        number,
-        pdfPage,
-        viewport,
-        width: viewport.width,
-        height: viewport.height,
-        shell,
-        inner,
-        canvas,
-        marks,
-        wordIds: [],
-        scale: 1,
-      };
-      state.pages.push(p);
-      layoutPages();
-      const button = document.createElement("button");
-      button.className = "page-link";
-      button.dataset.page = number - 1;
-      const numberLabel = document.createElement("span");
-      numberLabel.textContent = number;
-      button.append(numberLabel, document.createTextNode(`Page ${number}`));
-      button.onclick = () => {
-        if (p.wordIds.length && state.ready) setIndex(p.wordIds[0]);
-        else shell.scrollIntoView({ block: "start" });
-      };
-      $("pageList").append(button);
-      const content = await pdfPage.getTextContent();
-      if (generation !== state.generation) return;
-      const textLayer = new pdfjs.TextLayer({
-        textContentSource: content,
-        container: layer,
-        viewport,
-      });
-      await textLayer.render();
-      if (generation !== state.generation) return;
-      extractWords(p, textLayer);
-      if (!p.wordIds.length) {
-        const message = document.createElement("div");
-        message.className = "page-message";
-        message.textContent =
-          "This page has no selectable text. Reading focus and text marks need an OCR text layer.";
-        shell.append(message);
-      }
-      inner.addEventListener("click", (e) => {
-        const id = hitWord(p, e);
-        if (id >= 0) {
-          setIndex(id, false);
-          $("viewport").focus({ preventScroll: true });
-        }
-      });
-      inner.addEventListener("mousemove", (e) => {
-        if (!state.pending || !state.ready) return;
-        const id = hitWord(p, e);
-        if (id >= 0 && id !== state.index) setIndex(id, false);
-      });
-      state.observer.observe(shell);
-      if (number === 1) await renderCanvas(p, generation);
-      // Yield between pages so loading progress and file replacement remain responsive.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    if (generation !== state.generation) return;
-    state.sentences = sentenceRanges(state.words);
-    state.ready = true;
     restore();
+    state.current = state.restorePosition?.page ?? 0;
+    buildPageList();
+    state.desired = new Set(cacheWindow(state.current));
+    await loadPage(state.pages[state.current], generation);
+    if (generation !== state.generation) return;
+    state.ready = true;
+    showCurrent();
+    applyRestoredPosition();
     paint();
-    $("fileInfo").textContent =
-      `${pdf.numPages} ${pdf.numPages === 1 ? "page" : "pages"} · ${state.words.length.toLocaleString()} words · saved locally`;
-    if (state.words.length) {
-      updatePosition();
-      keepVisible();
-    } else
-      status(
-        "Image-only PDF · page viewing is available; text focus requires OCR.",
-      );
+    updatePosition();
+    $("fileInfo").textContent = `${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'} · saved locally`;
+    if (state.legacy?.marks.length) toast('Older marks are preserved and will appear as their preceding pages are visited.');
+    void warmPages();
+    requestThumbnails();
+    keepVisible();
     $("viewport").focus({ preventScroll: true });
   } catch (error) {
     if (generation !== state.generation) return;
@@ -581,7 +1059,7 @@ for (const swatch of $("colors").children)
 function zoom(delta) {
   state.zoom = Math.max(
     0.3,
-    Math.min(2.5, (state.zoom ?? state.pages[0]?.scale ?? 1) + delta),
+    Math.min(2.5, (state.zoom ?? state.pages[state.current]?.scale ?? 1) + delta),
   );
   layoutPages();
   keepVisible();
@@ -597,16 +1075,22 @@ $("helpButton").onclick = () => $("helpDialog").showModal();
 $("closeHelp").onclick = () => $("helpDialog").close();
 window.addEventListener("resize", () => {
   layoutPages();
+  requestThumbnails();
 });
 window.addEventListener("pagehide", save);
 document.addEventListener("keydown", (e) => {
   if (
     document.querySelector("dialog[open]") ||
     e.target.matches('input,textarea,select,[contenteditable="true"]') ||
-    !state.ready
+    !state.ready || state.navigating
   )
     return;
   const key = e.key.toLowerCase();
+  if (['pagedown', 'pageup'].includes(key)) {
+    e.preventDefault();
+    void navigatePage(pageTarget(key === 'pagedown' ? 1 : -1));
+    return;
+  }
   if (e.ctrlKey && !e.metaKey && !e.altKey && ["h", "s", "u"].includes(key)) {
     e.preventDefault();
     if (e.repeat) return;
@@ -629,12 +1113,15 @@ document.addEventListener("keydown", (e) => {
     !e.ctrlKey &&
     !e.metaKey &&
     !e.altKey &&
-    ["arrowleft", "arrowright", "arrowup", "arrowdown"].includes(key) &&
-    state.words.length
+    ["arrowleft", "arrowright", "arrowup", "arrowdown"].includes(key)
   ) {
     e.preventDefault();
     const direction = ["arrowleft", "arrowup"].includes(key) ? -1 : 1;
-    setIndex(
+    if (!state.pages[state.current]?.wordIds.length) {
+      void navigatePage(state.current + direction);
+      return;
+    }
+    const next =
       state.mode === "word" && ["arrowup", "arrowdown"].includes(key)
         ? verticalIndex(state.words, state.index, direction)
         : nextIndex(
@@ -643,8 +1130,9 @@ document.addEventListener("keydown", (e) => {
             state.mode,
             state.sentences,
             state.words.length,
-          ),
-    );
+          );
+    if (next === state.index) void navigatePage(state.current + direction, { lastWord: direction < 0 });
+    else setIndex(next);
   }
 });
 document.addEventListener("dragenter", (e) => {
