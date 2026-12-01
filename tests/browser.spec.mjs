@@ -22,9 +22,9 @@ test("reader navigation, highlight previews, colors, underline, undo and persist
   await expect(page.locator(".mark.preview")).toHaveCount(1);
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
-  await expect(page.locator(".mark.preview")).toHaveCount(3);
+  await expect(page.locator(".mark.preview")).toHaveCount(1);
   await page.keyboard.press("Control+h");
-  await expect(page.locator(".mark.saved")).toHaveCount(3);
+  await expect(page.locator(".mark.saved")).toHaveCount(1);
   await expect(page.locator(".mark.preview")).toHaveCount(0);
   await page.locator("[data-color=red]").click();
   await page.keyboard.press("Control+h");
@@ -75,7 +75,7 @@ test("click, hover preview, sentence ranges, cross-page autoscroll and zoom", as
     .filter({ hasText: "important things" })
     .first();
   await later.hover({ position: { x: 30, y: 8 } });
-  expect(await page.locator(".mark.preview").count()).toBeGreaterThan(5);
+  await expect(page.locator(".mark.preview")).toHaveCount(2);
   await page.keyboard.press("Control+h");
   await page.keyboard.press("Control+s");
   await page.keyboard.press("Control+h");
@@ -91,11 +91,10 @@ test("click, hover preview, sentence ranges, cross-page autoscroll and zoom", as
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Control+h");
   await expect(page.locator("#position")).toHaveText("Page 2 of 3");
-  expect(
-    await page.locator("#viewport").evaluate((e) => e.scrollTop),
-  ).toBeGreaterThan(500);
+  await expect(page.locator(".current-page")).toHaveAttribute("data-page", "1");
+  await expect(page.locator(".turn-sheet")).toHaveCount(0);
   await page.locator("#zoomIn").click();
-  const focused = page.locator(".mark.focus").first();
+  const focused = page.locator(".current-page .mark.focus").first();
   await expect(focused).toBeInViewport();
   await page.screenshot({ path: "tests/reader.png", fullPage: true });
 });
@@ -144,12 +143,15 @@ test("sentence scrolling keeps the entire focus visible when it fits", async ({
   await page.setViewportSize({ width: 800, height: 500 });
   await open(page);
   await page.keyboard.press("Control+s");
-  for (let i = 0; i < 23; i++) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < 23; i++) {
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".turn-sheet")).toHaveCount(0);
+  }
   const geometry = await page.evaluate(() => {
     const viewport = document
       .querySelector("#viewport")
       .getBoundingClientRect();
-    const rects = [...document.querySelectorAll(".mark.focus")].map((e) =>
+    const rects = [...document.querySelectorAll(".current-page .mark.focus")].map((e) =>
       e.getBoundingClientRect(),
     );
     return {
@@ -174,7 +176,11 @@ test("LaTeX formula symbols align with focus and support full formula marking", 
   await expect(page.locator("#fileInfo")).toContainText("saved locally", {
     timeout: 60000,
   });
-  const equationPage = page.locator(".pdf-page").nth(3);
+  await page.locator("#pageNumber").fill("4");
+  await page.locator("#pageNumber").press("Enter");
+  await expect(page.locator("#position")).toHaveText(/Page 4 of \d+/);
+  await expect(page.locator(".turn-sheet")).toHaveCount(0);
+  const equationPage = page.locator('.pdf-page[data-page="3"]');
   const start = equationPage
     .locator(".textLayer span")
     .filter({ hasText: /^Attention\($/ });
@@ -185,7 +191,10 @@ test("LaTeX formula symbols align with focus and support full formula marking", 
     .filter({ hasText: /^\(1\)$/ })
     .hover();
   await page.keyboard.press("Control+h");
-  expect(await equationPage.locator(".mark.saved").count()).toBeGreaterThan(10);
+  expect(await equationPage.locator(".mark.saved").count()).toBeLessThanOrEqual(
+    2,
+  );
+  expect(await equationPage.locator(".mark.saved").count()).toBeGreaterThan(0);
   const root = equationPage
     .locator(".textLayer span")
     .filter({ hasText: /^√$/ })
@@ -202,4 +211,75 @@ test("LaTeX formula symbols align with focus and support full formula marking", 
     timeout: 20000,
   });
   await page.screenshot({ path: "tests/math.png", fullPage: true });
+});
+test("continuous highlights fill word gaps in previews, saved marks and zoom", async ({
+  page,
+}) => {
+  await open(page);
+  await page
+    .locator(".textLayer span")
+    .filter({ hasText: "Reading is a conversation" })
+    .first()
+    .click({ position: { x: 12, y: 8 } });
+  await page.keyboard.press("Control+h");
+  const initial = await page.locator(".mark.preview").boundingBox();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".mark.preview")).toHaveCount(1);
+  const preview = await page.locator(".mark.preview").boundingBox();
+  expect(preview.width).toBeGreaterThan(initial.width * 1.3);
+  await page.keyboard.press("Control+h");
+  await expect(page.locator(".mark.saved.highlight")).toHaveCount(1);
+  const saved = await page.locator(".mark.saved.highlight").boundingBox();
+  expect(Math.abs(saved.width - preview.width)).toBeLessThan(1);
+  await page.locator("#zoomIn").click();
+  expect(
+    (await page.locator(".mark.saved.highlight").boundingBox()).width,
+  ).toBeGreaterThan(saved.width);
+});
+test("sentence math highlights fill complete equations but separate their lines", async ({
+  page,
+}) => {
+  await page.goto(url);
+  await page.locator("#fileInput").setInputFiles("tests/multiline-math.pdf");
+  await expect(page.locator("#fileInfo")).toContainText("saved locally");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator(".mark.focus")).toHaveCount(4);
+  await page.keyboard.press("Control+h");
+  await expect(page.locator(".mark.preview")).toHaveCount(4);
+  await page.keyboard.press("Control+h");
+  await expect(page.locator(".mark.saved.highlight")).toHaveCount(4);
+  const boxes = await page
+    .locator(".mark.saved.highlight")
+    .evaluateAll((nodes) =>
+      nodes
+        .map((e) => {
+          const r = e.getBoundingClientRect();
+          return {
+            top: r.top,
+            bottom: r.bottom,
+            height: r.height,
+            left: r.left,
+            right: r.right,
+          };
+        })
+        .sort((a, b) => a.top - b.top),
+    );
+  expect(boxes[1].bottom).toBeLessThan(boxes[2].top);
+  for (const text of ["a + b", "c", "2", "d + e", "f", "3"]) {
+    const r = await page
+      .locator(".textLayer span")
+      .filter({ hasText: new RegExp("^" + text.replace(/[+]/g, "\\+") + "$") })
+      .boundingBox();
+    expect(
+      boxes.some(
+        (b) =>
+          b.left <= r.x + 2 &&
+          b.right >= r.x + r.width - 2 &&
+          b.top <= r.y + 2 &&
+          b.bottom >= r.y + r.height - 2,
+      ),
+    ).toBeTruthy();
+  }
+  await page.screenshot({ path: "tests/continuous-math.png", fullPage: true });
 });

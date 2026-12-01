@@ -1,0 +1,29 @@
+/* Spread geometry is shared with the paper curl renderer. */
+#pages { --spine-x: var(--page-width); background-color: #fff; }
+#pages::after { left: var(--spine-x); }
+.pdf-page { left: var(--spine-x); }
+.pdf-page.current-page { visibility: hidden; pointer-events: none; }
+.pdf-page.visible-page { visibility: visible; pointer-events: auto; }
+.pdf-page.left-page { left: auto; right: calc(100% - var(--spine-x)); }
+.pdf-page.right-page { left: var(--spine-x); right: auto; }
+#pages.two-sided { width: calc(var(--page-width) * 2); background: #fff; }
+#pages.two-sided::after { width: 24px; margin-left: -12px;
+  background: linear-gradient(90deg, transparent, #25362b20 48%, #25362b0e 52%, transparent); }
+#bookLayout { color: inherit; font: inherit; background: #ffffffa8; padding: 6px 7px;
+  border: 1px solid #b9ccbf; border-radius: 5px; }
+.layout-control { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+@media (max-width: 650px) {
+  .page-navigation { flex-wrap: wrap; gap: 6px 10px; }
+  .layout-control { font-size: 11px; }
+  #bookLayout { padding: 5px; }
+}
+
+/* Only the outer paper margin captures touch; text and vertical scrolling stay usable. */
+.page-turn-edge { position: absolute; top: 0; height: var(--page-height); width: 28px;
+  z-index: 6; touch-action: none; cursor: grab; user-select: none; }
+.page-turn-edge:active { cursor: grabbing; }
+.page-turn-edge.next { left: calc(var(--spine-x) + var(--page-width) - 28px); }
+.page-turn-edge.previous { left: max(0px, calc(var(--spine-x) - var(--page-width)));
+  width: min(28px, var(--spine-x)); }
+
+#pages.is-turning, #pages.is-turning * { cursor: grabbing; user-select: none; }

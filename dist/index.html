@@ -7,6 +7,7 @@
     <title>Margin — A little more focus.</title>
     <link rel="stylesheet" href="vendor/pdf_viewer.css" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="book-layout.css" />
   </head>
   <body>
     <header class="topbar">
@@ -156,7 +157,8 @@
           <nav id="pageList" aria-label="Document pages"></nav>
           <div class="sidebar-tip">
             <span>MAKE IT YOUR PACE</span>
-            <p>Use the arrow keys to follow the text.</p>
+            <p>Use the arrow keys to follow the text. Page Up / Down turns pages.</p>
+            <p>Drag an outer paper edge to turn. Hold to refer back mid-turn.</p>
             <p><kbd>ctrl</kbd> + <kbd>S</kbd><br />Switch word / sentence</p>
           </div>
         </aside>
@@ -165,6 +167,13 @@
           tabindex="0"
           aria-label="PDF pages. Use arrow keys to move reading focus."
         >
+          <div class="page-navigation" aria-label="Page navigation">
+            <button id="previousPage" class="icon-button" aria-label="Previous page" title="Previous page (Page Up)">←</button>
+            <label>Page <input id="pageNumber" type="number" min="1" value="1" aria-label="Go to page" /></label>
+            <button id="nextPage" class="icon-button" aria-label="Next page" title="Next page (Page Down)">→</button>
+            <label class="layout-control">Content <select id="bookLayout" aria-label="Book content layout"><option value="single">One side</option><option value="spread">Both sides</option></select></label>
+            <button id="turnHandle" title="Drag left and hold to pause the page turn" aria-label="Drag to turn page">Turn corner ↖</button>
+          </div>
           <div id="pages"></div>
         </div>
       </div>
