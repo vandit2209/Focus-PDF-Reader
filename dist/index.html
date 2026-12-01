@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#163e35" />
+    <title>Margin — A little more focus.</title>
+    <link rel="stylesheet" href="vendor/pdf_viewer.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Margin home"
+        ><span class="brand-icon">m<span>·</span></span
+        >margin<span class="brand-tag">A LITTLE MORE FOCUS</span></a
+      >
+      <div class="header-actions">
+        <span class="local-label">◉ Files stay on your device</span
+        ><button
+          id="helpButton"
+          class="icon-button"
+          aria-label="Keyboard shortcuts"
+        >
+          ?</button
+        ><button id="openButton" class="button primary">Open PDF</button>
+      </div>
+    </header>
+    <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden />
+    <main id="welcome">
+      <div class="intro">
+        <span class="eyebrow">YOUR SPACE TO READ</span>
+        <h1>Stay with the thought.</h1>
+        <p>
+          A quieter way to read, highlight, and make sense of your PDFs.<br />One
+          word. One sentence. At your pace.
+        </p>
+      </div>
+      <button id="dropZone" class="drop-zone">
+        <span class="document-icon" aria-hidden="true"
+          ><i></i><i></i><i></i><i></i></span
+        ><strong>Drop your PDF here</strong
+        ><span>or <u>browse your files</u></span
+        ><small>Local, private, and ready when you are.</small>
+      </button>
+      <button id="demoButton" class="text-button">
+        Take a look with a sample document <span>↗</span>
+      </button>
+      <div class="features">
+        <article>
+          <span class="feature-symbol">▧</span>
+          <h2>Follow your focus</h2>
+          <p>
+            A soft blue guide keeps your place.<br />Move by word or sentence.
+          </p>
+          <kbd>←</kbd> <kbd>→</kbd>
+        </article>
+        <article>
+          <span class="feature-symbol marker-symbol">▰</span>
+          <h2>Keep what matters</h2>
+          <p>
+            Mark a start. Find your end.<br />Highlight in four thoughtful
+            colors.
+          </p>
+          <kbd>ctrl</kbd> + <kbd>H</kbd>
+        </article>
+        <article>
+          <span class="feature-symbol underline-symbol">U</span>
+          <h2>Make your mark</h2>
+          <p>A familiar blue underline,<br />without getting in the way.</p>
+          <kbd>ctrl</kbd> + <kbd>U</kbd>
+        </article>
+      </div>
+      <footer class="welcome-footer">
+        Less distraction. More understanding.<span
+          >BUILT FOR YOUR READING RHYTHM</span
+        >
+      </footer>
+    </main>
+    <section id="reader" hidden aria-label="PDF reader">
+      <div class="toolbar">
+        <div class="document-title">
+          <span class="mini-doc">▤</span>
+          <div>
+            <strong id="fileName"></strong><small id="fileInfo"></small>
+          </div>
+        </div>
+        <div class="tool-group focus-control" aria-label="Reading focus">
+          <button id="wordMode" class="segmented active" aria-pressed="true">
+            Word</button
+          ><button id="sentenceMode" class="segmented" aria-pressed="false">
+            Sentence
+          </button>
+        </div>
+        <div class="tool-group">
+          <button
+            id="highlightButton"
+            class="tool-button"
+            title="Start or finish highlight (Ctrl+H)"
+          >
+            ▰ <span>Highlight</span>
+          </button>
+          <div id="colors" class="colors" aria-label="Highlight color">
+            <button
+              data-color="yellow"
+              class="swatch yellow active"
+              aria-label="Yellow highlight"
+              aria-pressed="true"
+            ></button
+            ><button
+              data-color="green"
+              class="swatch green"
+              aria-label="Green highlight"
+              aria-pressed="false"
+            ></button
+            ><button
+              data-color="blue"
+              class="swatch blue"
+              aria-label="Blue highlight"
+              aria-pressed="false"
+            ></button
+            ><button
+              data-color="red"
+              class="swatch red"
+              aria-label="Red highlight"
+              aria-pressed="false"
+            ></button>
+          </div>
+          <button
+            id="underlineButton"
+            class="tool-button"
+            title="Start or finish underline (Ctrl+U)"
+          >
+            <u>U</u><span>Underline</span>
+          </button>
+        </div>
+        <div class="tool-group end-tools">
+          <button
+            id="undoButton"
+            class="icon-button"
+            aria-label="Undo annotation"
+            title="Undo (Ctrl/Cmd+Z)"
+          >
+            ↶</button
+          ><button id="zoomOut" class="icon-button" aria-label="Zoom out">
+            −</button
+          ><button id="zoomLabel" class="zoom-label" title="Fit page width">
+            Fit</button
+          ><button id="zoomIn" class="icon-button" aria-label="Zoom in">
+            +
+          </button>
+        </div>
+      </div>
+      <div class="reader-body">
+        <aside class="sidebar">
+          <div class="sidebar-title">DOCUMENT <span id="pageCount"></span></div>
+          <nav id="pageList" aria-label="Document pages"></nav>
+          <div class="sidebar-tip">
+            <span>MAKE IT YOUR PACE</span>
+            <p>Use the arrow keys to follow the text.</p>
+            <p><kbd>ctrl</kbd> + <kbd>S</kbd><br />Switch word / sentence</p>
+          </div>
+        </aside>
+        <div
+          id="viewport"
+          tabindex="0"
+          aria-label="PDF pages. Use arrow keys to move reading focus."
+        >
+          <div id="pages"></div>
+        </div>
+      </div>
+      <div class="statusbar">
+        <span id="status" role="status" aria-live="polite"
+          >Click a word to begin.</span
+        >
+        <div>
+          <span id="annotationCount">0 marks</span
+          ><span id="position">Page 1</span>
+        </div>
+      </div>
+    </section>
+    <div id="dropOverlay" hidden>
+      <div>
+        Drop your PDF to open it<span>Your files stay on this device.</span>
+      </div>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="helpDialog">
+      <button
+        id="closeHelp"
+        class="icon-button close-dialog"
+        aria-label="Close shortcuts"
+      >
+        ×</button
+      ><span class="eyebrow">A SMALL GUIDE</span>
+      <h2>Find your reading rhythm.</h2>
+      <dl>
+        <dt>Move focus</dt>
+        <dd><kbd>←</kbd> <kbd>→</kbd></dd>
+        <dt>Move to the line above / below</dt>
+        <dd><kbd>↑</kbd> <kbd>↓</kbd></dd>
+        <dt>Toggle word / sentence</dt>
+        <dd><kbd>ctrl</kbd> + <kbd>S</kbd></dd>
+        <dt>Start / finish highlight</dt>
+        <dd><kbd>ctrl</kbd> + <kbd>H</kbd></dd>
+        <dt>Start / finish underline</dt>
+        <dd><kbd>ctrl</kbd> + <kbd>U</kbd></dd>
+        <dt>Cancel an unfinished mark</dt>
+        <dd><kbd>esc</kbd></dd>
+        <dt>Undo / redo a mark</dt>
+        <dd><kbd>⌘ / ctrl</kbd> + <kbd>Z / ⇧Z</kbd></dd>
+      </dl>
+      <p>
+        Click any word to place your focus. Start a mark, move or hover to
+        preview, then press the shortcut again to keep it. Ranges work in either
+        direction and across pages.
+      </p>
+      <p>
+        On Mac, use the <strong>Control</strong> key for H, S, and U. Marks are
+        remembered in this browser; the original PDF is unchanged.
+      </p>
+    </dialog>
+    <dialog id="passwordDialog">
+      <form method="dialog">
+        <span class="eyebrow">PROTECTED DOCUMENT</span>
+        <h2 id="passwordTitle">Enter the PDF password</h2>
+        <input
+          id="passwordInput"
+          type="password"
+          autocomplete="off"
+          aria-label="PDF password"
+          required
+        />
+        <div class="dialog-actions">
+          <button value="cancel" formnovalidate class="button">Cancel</button
+          ><button value="open" class="button primary">Open document</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

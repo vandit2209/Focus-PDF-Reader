@@ -1,0 +1,205 @@
+import { test, expect } from "@playwright/test";
+import path from "node:path";
+import { existsSync } from "node:fs";
+const url = "http://127.0.0.1:4173";
+const sample = path.resolve("dist/sample.pdf");
+async function open(page) {
+  await page.goto(url);
+  await page.locator("#fileInput").setInputFiles(sample);
+  await expect(page.locator("#fileInfo")).toContainText("saved locally", {
+    timeout: 20000,
+  });
+}
+test("reader navigation, highlight previews, colors, underline, undo and persistence", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await open(page);
+  await expect(page.locator(".pdf-page")).toHaveCount(3);
+  await expect(page.locator(".mark.focus").first()).toBeVisible();
+  await page.keyboard.press("Control+h");
+  await expect(page.locator(".mark.preview")).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".mark.preview")).toHaveCount(3);
+  await page.keyboard.press("Control+h");
+  await expect(page.locator(".mark.saved")).toHaveCount(3);
+  await expect(page.locator(".mark.preview")).toHaveCount(0);
+  await page.locator("[data-color=red]").click();
+  await page.keyboard.press("Control+h");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Control+h");
+  await expect(page.locator("#annotationCount")).toHaveText("2 marks");
+  await expect(page.locator(".mark.saved").last()).toHaveCSS(
+    "background-color",
+    "rgb(239, 148, 152)",
+  );
+  await page.keyboard.press("Control+u");
+  await page.keyboard.press("Control+u");
+  await expect(page.locator(".mark.saved.underline")).toHaveCount(1);
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".mark.saved.underline")).toHaveCount(0);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(page.locator(".mark.saved.underline")).toHaveCount(1);
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#sentenceMode")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await page.locator(".mark.focus").count()).toBeGreaterThan(1);
+  await page.keyboard.press("Control+h");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".mark.preview")).toHaveCount(0);
+  await open(page);
+  await expect(page.locator("#annotationCount")).toHaveText("3 marks");
+  await expect(page.locator("#sentenceMode")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(errors).toEqual([]);
+});
+test("click, hover preview, sentence ranges, cross-page autoscroll and zoom", async ({
+  page,
+}) => {
+  await open(page);
+  const word = page
+    .locator(".textLayer span")
+    .filter({ hasText: "Reading is a conversation" })
+    .first();
+  await word.click({ position: { x: 12, y: 8 } });
+  await expect(page.locator("#status")).toContainText("Reading");
+  await page.keyboard.press("Control+h");
+  const later = page
+    .locator(".textLayer span")
+    .filter({ hasText: "important things" })
+    .first();
+  await later.hover({ position: { x: 30, y: 8 } });
+  expect(await page.locator(".mark.preview").count()).toBeGreaterThan(5);
+  await page.keyboard.press("Control+h");
+  await page.keyboard.press("Control+s");
+  await page.keyboard.press("Control+h");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+h");
+  await expect(page.locator("#annotationCount")).toHaveText("2 marks");
+  await page.locator(".page-link").nth(1).click();
+  await expect(page.locator("#position")).toHaveText("Page 2 of 3");
+  await page.keyboard.press("Control+s");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator("#position")).toHaveText("Page 1 of 3");
+  await page.keyboard.press("Control+h");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+h");
+  await expect(page.locator("#position")).toHaveText("Page 2 of 3");
+  expect(
+    await page.locator("#viewport").evaluate((e) => e.scrollTop),
+  ).toBeGreaterThan(500);
+  await page.locator("#zoomIn").click();
+  const focused = page.locator(".mark.focus").first();
+  await expect(focused).toBeInViewport();
+  await page.screenshot({ path: "tests/reader.png", fullPage: true });
+});
+test("invalid file, scanned page and drag/drop", async ({ page }) => {
+  await page.goto(url);
+  await page.locator("#fileInput").setInputFiles({
+    name: "broken.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("broken pdf"),
+  });
+  await expect(page.locator("#fileInfo")).toHaveText("Could not open document");
+  await page.locator("#fileInput").setInputFiles("tests/blank.pdf");
+  await expect(page.locator(".page-message")).toContainText(
+    "no selectable text",
+  );
+  await expect(page.locator("#highlightButton")).toBeDisabled();
+  const transfer = await page.evaluateHandle(async () => {
+    const data = await (await fetch("/sample.pdf")).blob();
+    const dt = new DataTransfer();
+    dt.items.add(new File([data], "dropped.pdf", { type: "application/pdf" }));
+    return dt;
+  });
+  await page.dispatchEvent("body", "drop", { dataTransfer: transfer });
+  await expect(page.locator("#fileName")).toHaveText("dropped.pdf");
+  await expect(page.locator("#fileInfo")).toContainText("saved locally", {
+    timeout: 20000,
+  });
+});
+test("landing and mobile layout", async ({ page }) => {
+  await page.goto(url);
+  await page.screenshot({ path: "tests/welcome.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+  await page.locator("#demoButton").click();
+  await expect(page.locator("#fileInfo")).toContainText("saved locally", {
+    timeout: 20000,
+  });
+  await expect(page.locator(".mark.focus").first()).toBeInViewport();
+  await page.screenshot({ path: "tests/mobile.png", fullPage: true });
+});
+test("sentence scrolling keeps the entire focus visible when it fits", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 500 });
+  await open(page);
+  await page.keyboard.press("Control+s");
+  for (let i = 0; i < 23; i++) await page.keyboard.press("ArrowRight");
+  const geometry = await page.evaluate(() => {
+    const viewport = document
+      .querySelector("#viewport")
+      .getBoundingClientRect();
+    const rects = [...document.querySelectorAll(".mark.focus")].map((e) =>
+      e.getBoundingClientRect(),
+    );
+    return {
+      viewTop: viewport.top,
+      viewBottom: viewport.bottom,
+      top: Math.min(...rects.map((r) => r.top)),
+      bottom: Math.max(...rects.map((r) => r.bottom)),
+    };
+  });
+  expect(geometry.top).toBeGreaterThanOrEqual(geometry.viewTop);
+  expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewBottom);
+});
+test("LaTeX formula symbols align with focus and support full formula marking", async ({
+  page,
+}) => {
+  test.skip(
+    !existsSync("tests/math-paper.pdf"),
+    "Download the optional LaTeX fixture described in README.md.",
+  );
+  await page.goto(url);
+  await page.locator("#fileInput").setInputFiles("tests/math-paper.pdf");
+  await expect(page.locator("#fileInfo")).toContainText("saved locally", {
+    timeout: 60000,
+  });
+  const equationPage = page.locator(".pdf-page").nth(3);
+  const start = equationPage
+    .locator(".textLayer span")
+    .filter({ hasText: /^Attention\($/ });
+  await start.click();
+  await page.keyboard.press("Control+h");
+  await equationPage
+    .locator(".textLayer span")
+    .filter({ hasText: /^\(1\)$/ })
+    .hover();
+  await page.keyboard.press("Control+h");
+  expect(await equationPage.locator(".mark.saved").count()).toBeGreaterThan(10);
+  const root = equationPage
+    .locator(".textLayer span")
+    .filter({ hasText: /^√$/ })
+    .first();
+  await root.click();
+  const a = await root.boundingBox(),
+    b = await page.locator(".mark.focus").boundingBox();
+  expect(Math.abs(a.x - b.x)).toBeLessThan(2);
+  expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+  await page.keyboard.press("Control+u");
+  await page.keyboard.press("Control+u");
+  await expect(equationPage.locator(".mark.saved.underline")).toHaveCount(1);
+  await expect(equationPage).toHaveAttribute("data-rendered", "true", {
+    timeout: 20000,
+  });
+  await page.screenshot({ path: "tests/math.png", fullPage: true });
+});
