@@ -6,8 +6,7 @@ uniform vec2 u_page;
 uniform vec2 u_surface;
 uniform vec4 u_shape;
 uniform float u_progress;
-uniform float u_spine;
-uniform float u_padding;
+uniform vec2 u_origin;
 varying mediump vec2 v_uv;
 varying mediump vec3 v_normal;
 void main() {
@@ -25,7 +24,7 @@ void main() {
   }
   v_normal = vec3(-sin(angle) * u_shape.zw, cos(angle));
   float perspective = u_page.x * 5. / (u_page.x * 5. - z);
-  vec2 screen = point * perspective + vec2(u_spine, u_page.y * .5) + u_padding;
+  vec2 screen = point * perspective + vec2(0., u_page.y * .5) + u_origin;
   vec2 clip = screen / u_surface * 2. - 1.;
   gl_Position = vec4(clip.x, -clip.y, -z / u_page.x, 1.);
   v_uv = a_uv;
@@ -41,26 +40,31 @@ void main() {
   vec3 color = gl_FrontFacing ? texture2D(u_front, v_uv).rgb : texture2D(u_back, vec2(1. - v_uv.x, v_uv.y)).rgb;
   vec3 light = normalize(vec3(-.35, -.25, 1.));
   float diffuse = max(0., dot(normal, light));
-  float shade = .68 + .34 * diffuse;
-  float rim = pow(max(0., dot(normal, normalize(vec3(.65, -.1, 1.)))), 18.) * .045;
-  gl_FragColor = vec4(color * min(1.02, shade) + rim, 1.);
+  // Normalized so paper that is still flat matches the resting page exactly.
+  float shade = .68 + .34 * diffuse + .0077;
+  float rim = max(0., pow(max(0., dot(normal, normalize(vec3(.65, -.1, 1.)))), 18.) * .045 - .0019);
+  gl_FragColor = vec4(color * min(1., shade) + rim, 1.);
 }`;
 
+const MAX_SURFACE_PIXELS = 40e6;
 /** Rasterize the original PDF and its visible annotations once per leaf.
  * Text stays at PDF rendering resolution throughout the deformation.
  */
 function snapshot(page, width, height, ratio, alignRight = false) {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.ceil(width * ratio));
-  canvas.height = Math.max(1, Math.ceil(height * ratio));
+  const blank = !page?.canvas?.width;
+  canvas.width = blank ? 4 : Math.max(1, Math.round(width * ratio));
+  canvas.height = blank ? 4 : Math.max(1, Math.round(height * ratio));
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fffefb';
+  ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (!page?.canvas?.width) return canvas;
-  ctx.scale(ratio, ratio);
+  if (blank) return canvas;
   const pageWidth = page.width * page.scale, pageHeight = page.height * page.scale;
-  if (alignRight) ctx.translate(width - pageWidth, 0);
-  ctx.drawImage(page.canvas, 0, 0, pageWidth, pageHeight);
+  const left = alignRight ? Math.round((width - pageWidth) * ratio) : 0;
+  // Whole-pixel placement: when densities agree this copies texels verbatim.
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(page.canvas, left, 0, Math.round(pageWidth * ratio), Math.round(pageHeight * ratio));
+  ctx.setTransform(ratio, 0, 0, ratio, left, 0);
   for (const mark of page.marks?.children || []) {
     const style = getComputedStyle(mark);
     const x = parseFloat(mark.style.left) / 100 * pageWidth;
@@ -73,8 +77,16 @@ function snapshot(page, width, height, ratio, alignRight = false) {
       ctx.fillStyle = style.borderBottomColor;
       ctx.fillRect(x, y + h - 2 * page.scale, w, 2 * page.scale);
     } else {
+      const outline = (parseFloat(style.outlineWidth) || 0) * page.scale;
       ctx.fillStyle = style.backgroundColor;
-      ctx.fillRect(x, y, w, h);
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, (parseFloat(style.borderRadius) || 0) * page.scale); ctx.fill();
+      if (outline && style.outlineStyle === 'solid') {
+        ctx.strokeStyle = style.outlineColor; ctx.lineWidth = outline;
+        ctx.beginPath();
+        ctx.roundRect(x - outline / 2, y - outline / 2, w + outline, h + outline,
+          (parseFloat(style.borderRadius) || 0) * page.scale + outline / 2);
+        ctx.stroke();
+      }
     }
   }
   return canvas;
@@ -89,7 +101,7 @@ function grid(columns, rows) {
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) };
 }
 function webGLRenderer(canvas) {
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true });
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: (devicePixelRatio || 1) >= 2, premultipliedAlpha: true });
   if (!gl) return null;
   const shaders = [], buffers = [];
   const program = gl.createProgram();
@@ -101,7 +113,10 @@ function webGLRenderer(canvas) {
     gl.deleteProgram(program);
   }
   try {
-    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+    // Subpixel UV precision matters for small PDF text on large textures.
+    const highPrecision = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision > 0;
+    for (const [type, original] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+      const source = highPrecision ? original.replace('precision mediump float;', 'precision highp float;').replace('varying mediump vec2 v_uv;', 'varying highp vec2 v_uv;') : original;
       const shader = gl.createShader(type);
       gl.shaderSource(shader, source); gl.compileShader(shader);
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
@@ -117,7 +132,7 @@ function webGLRenderer(canvas) {
     gl.enableVertexAttribArray(uv); gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);
     const indexBuffer = gl.createBuffer(); buffers.push(indexBuffer);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-    const uniforms = Object.fromEntries(['page', 'surface', 'shape', 'progress', 'spine', 'padding', 'front', 'back']
+    const uniforms = Object.fromEntries(['page', 'surface', 'shape', 'progress', 'origin', 'front', 'back']
       .map(name => [name, gl.getUniformLocation(program, `u_${name}`)]));
     gl.uniform1i(uniforms.front, 0); gl.uniform1i(uniforms.back, 1);
     gl.enable(gl.BLEND);
@@ -126,6 +141,9 @@ function webGLRenderer(canvas) {
     gl.clearColor(0, 0, 0, 0);
     return {
       kind: 'webgl',
+      maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+      maxSurfaceSize: Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS)),
+      get surfaceSize() { return [gl.drawingBufferWidth, gl.drawingBufferHeight]; },
       setPages(front, back) {
         textures.forEach(t => gl.deleteTexture(t));
         textures = [front, back].map((image, i) => {
@@ -139,14 +157,14 @@ function webGLRenderer(canvas) {
           return texture;
         });
       },
-      draw({ width, height, surfaceWidth, surfaceHeight, spine, padding, shape }) {
+      draw({ width, height, surfaceWidth, surfaceHeight, originX, originY, shape }) {
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniform2f(uniforms.page, width, height);
         gl.uniform2f(uniforms.surface, surfaceWidth, surfaceHeight);
         gl.uniform4f(uniforms.shape, shape.radius, shape.fold, shape.nx, shape.ny);
         gl.uniform1f(uniforms.progress, shape.progress);
-        gl.uniform1f(uniforms.spine, spine); gl.uniform1f(uniforms.padding, padding);
+        gl.uniform2f(uniforms.origin, originX, originY);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
         gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
       },
@@ -183,15 +201,19 @@ function canvasRenderer(canvas) {
   }
   return {
     kind: 'canvas',
+    maxTextureSize: Infinity,
+    maxSurfaceSize: Infinity,
+    get surfaceSize() { return [canvas.width, canvas.height]; },
     setPages(front, back) { images = [front, back]; },
-    draw({ width, height, surfaceWidth, surfaceHeight, spine, padding, shape }) {
+    draw({ width, height, surfaceWidth, surfaceHeight, originX, originY, shape }) {
       ctx.setTransform(canvas.width / surfaceWidth, 0, 0, canvas.height / surfaceHeight, 0, 0);
       ctx.clearRect(0, 0, surfaceWidth, surfaceHeight);
       const points = [];
       for (let i = 0; i < mesh.vertices.length; i += 2) {
         const u = mesh.vertices[i], v = mesh.vertices[i + 1];
         const point = curlPoint(u, v, width, height, shape);
-        points.push({ ...point, screen: projectPaper(point, width, height, spine, padding), u, v });
+        const screen = projectPaper(point, width, height, originX);
+        points.push({ ...point, screen: { x: screen.x, y: screen.y + originY }, u, v });
       }
       const triangles = [];
       for (let i = 0; i < mesh.indices.length; i += 3) {
@@ -212,7 +234,7 @@ function canvasRenderer(canvas) {
 
 // One blurred silhouette avoids the banded shadows produced by stacked copies.
 function drawShadow(canvas, geometry) {
-  const { width, height, surfaceWidth, surfaceHeight, spine, padding, shape } = geometry;
+  const { width, height, surfaceWidth, surfaceHeight, originX, originY, shape } = geometry;
   const ctx = canvas.getContext('2d'), ratio = canvas.width / surfaceWidth;
   ctx.setTransform(ratio, 0, 0, canvas.height / surfaceHeight, 0, 0);
   ctx.clearRect(0, 0, surfaceWidth, surfaceHeight);
@@ -221,7 +243,7 @@ function drawShadow(canvas, geometry) {
     const t = i / 24;
     const p = curlPoint(edge === 0 ? t : edge === 1 ? 1 : edge === 2 ? 1 - t : 0,
       edge === 0 ? 0 : edge === 1 ? t : edge === 2 ? 1 : 1 - t, width, height, shape);
-    return { x: spine + padding + p.x + p.z * .24, y: padding + p.y + p.z * .16 };
+    return { x: originX + p.x + p.z * .24, y: originY + p.y + p.z * .16 };
   })).sort((a, b) => a.x - b.x || a.y - b.y);
   const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
   const half = points => {
@@ -236,7 +258,9 @@ function drawShadow(canvas, geometry) {
   ctx.save();
   const opacity = Math.sin(shape.progress * Math.PI) * .2;
   ctx.fillStyle = `rgba(29, 25, 19, ${opacity})`;
-  ctx.filter = `blur(${width * .014 * ratio}px)`;
+  // Safari has no canvas filter; blur the element there instead.
+  if ('filter' in ctx) ctx.filter = `blur(${width * .014 * ratio}px)`;
+  else canvas.style.filter = `blur(${width * .014}px)`;
   ctx.beginPath(); hull.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p.x, p.y));
   ctx.closePath(); ctx.fill(); ctx.restore();
 }
@@ -265,10 +289,21 @@ export function createBookTurn(container, reducedMotion) {
     const width = options.width || source.width * source.scale;
     const height = options.height || source.height * source.scale;
     const spine = parseFloat(getComputedStyle(container).getPropertyValue('--spine-x')) || (innerWidth < 900 ? 16 : width);
-    const padding = Math.ceil(width * .09);
-    const surfaceWidth = Math.max(container.clientWidth, spine + width) + padding * 2;
-    const surfaceHeight = height + padding * 2;
-    const ratio = Math.min(devicePixelRatio || 1, 2, 4096 / Math.max(surfaceWidth, surfaceHeight));
+    // Surface rectangle in container coordinates: the book plus room for the curl
+    // to overhang, reduced to what the caller says can actually be seen.
+    const padding = Math.ceil(width * .09), clip = options.clip;
+    const bookWidth = Math.max(container.clientWidth, spine + width);
+    let left = Math.floor(Math.min(-padding, spine - width * 1.1)), top = -padding;
+    let right = bookWidth + padding, bottom = height + padding;
+    if (clip) {
+      left = Math.max(left, clip.left); top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right); bottom = Math.min(bottom, clip.bottom);
+    } else left = -padding;
+    // Start and end on whole device pixels, or the composited sheet is resampled.
+    const step = options.step || 1;
+    left = Math.floor(left / step + .001) * step; top = Math.floor(top / step + .001) * step;
+    right = Math.floor(right / step + .001) * step; bottom = Math.floor(bottom / step + .001) * step;
+    const surfaceWidth = Math.max(1, right - left), surfaceHeight = Math.max(1, bottom - top);
     if (!renderer) {
       canvas = document.createElement('canvas');
       renderer = webGLRenderer(canvas);
@@ -279,36 +314,65 @@ export function createBookTurn(container, reducedMotion) {
         e.preventDefault(); clear(); renderer?.dispose(); renderer = null; canvas = null;
       });
     }
-    canvas.width = Math.ceil(surfaceWidth * ratio); canvas.height = Math.ceil(surfaceHeight * ratio);
+    // Match the original raster as well as the display: a zoomed or high-DPI
+    // leaf must not become a lower-resolution copy when picked up. Hardware
+    // limits are queried from this context rather than guessed fixed caps.
+    // Widths are laid out on whole device pixels, so this ratio is exact and the
+    // texture upload can be a verbatim copy of the page bitmap.
+    const density = page => page?.canvas?.width ? page.canvas.width / (page.width * page.scale) : 0;
+    const dpr = devicePixelRatio || 1;
+    const textureDensity = Math.max(dpr, density(source), density(options.backPage));
+    // A whole multiple of the display density composites without resampling blur.
+    const limit = Math.min(renderer.maxSurfaceSize / Math.max(surfaceWidth, surfaceHeight),
+      Math.sqrt(MAX_SURFACE_PIXELS / (surfaceWidth * surfaceHeight)));
+    let ratio = dpr * Math.max(1, Math.min(Math.ceil(2 / dpr), Math.ceil(textureDensity / dpr - .01)));
+    while (ratio > dpr && ratio > limit) ratio -= dpr;
+    ratio = Math.min(ratio, limit);
+    canvas.width = Math.max(1, Math.floor(surfaceWidth * ratio + .01));
+    canvas.height = Math.max(1, Math.floor(surfaceHeight * ratio + .01));
+    // A browser may allocate a smaller drawing buffer under memory pressure.
+    const [bufferWidth, bufferHeight] = renderer.surfaceSize;
+    if (bufferWidth < canvas.width || bufferHeight < canvas.height) {
+      canvas.width = Math.max(1, bufferWidth); canvas.height = Math.max(1, bufferHeight);
+    }
     Object.assign(canvas.style, { width: `${surfaceWidth}px`, height: `${surfaceHeight}px` });
     const sheet = document.createElement('div');
     sheet.className = 'turn-sheet'; sheet.setAttribute('aria-hidden', 'true');
     sheet.dataset.renderer = renderer.kind;
-    Object.assign(sheet.style, { left: `${-padding}px`, top: `${-padding}px`, width: `${surfaceWidth}px`, height: `${surfaceHeight}px` });
+    Object.assign(sheet.style, { left: `${left}px`, top: `${top}px`, width: `${surfaceWidth}px`, height: `${surfaceHeight}px` });
     const shadow = document.createElement('canvas');
     shadow.className = 'turn-shadow';
-    shadow.width = canvas.width; shadow.height = canvas.height;
+    // The shadow is a blur; display density would only cost time.
+    const shadowRatio = Math.min(1, ratio);
+    shadow.width = Math.ceil(surfaceWidth * shadowRatio); shadow.height = Math.ceil(surfaceHeight * shadowRatio);
     Object.assign(shadow.style, { width: `${surfaceWidth}px`, height: `${surfaceHeight}px` });
     sheet.append(shadow, canvas);
     // This semantic marker also makes a printed/blank reverse easy to verify.
     const backMarker = document.createElement('span'); backMarker.className = 'turn-back';
     backMarker.dataset.page = options.backPage ? String(options.backPage.number) : 'blank';
     backMarker.hidden = true; sheet.append(backMarker);
-    const textureRatio = Math.min(2, Math.max(devicePixelRatio || 1, 1.5), 2048 / Math.max(width, height));
+    const textureRatio = Math.min(textureDensity, renderer.maxTextureSize / Math.max(width, height));
     const front = snapshot(source, width, height, textureRatio);
     const back = snapshot(options.backPage, width, height, textureRatio, true);
     renderer.setPages(front, back);
-    turn = { sheet, shadow, front, back, width, height, spine, padding, surfaceWidth, surfaceHeight,
-      backwards, progress: 0, originY: options.originY ?? (options.corner === 'top' ? .12 : .88), frame: 0 };
+    sheet.dataset.textureWidth = String(front.width);
+    sheet.dataset.textureHeight = String(front.height);
+    sheet.dataset.sourceWidth = String(source?.canvas?.width || 0);
+    sheet.dataset.sourceHeight = String(source?.canvas?.height || 0);
+    sheet.dataset.surfaceWidth = String(canvas.width);
+    sheet.dataset.surfaceHeight = String(canvas.height);
+    sheet.dataset.resolutionLimited = String(textureRatio < textureDensity || ratio < dpr);
+    turn = { sheet, shadow, front, back, width, height, originX: spine - left, originY: -top, surfaceWidth, surfaceHeight,
+      backwards, progress: 0, grabY: options.originY ?? (options.corner === 'top' ? .12 : .88), frame: 0 };
     container.append(sheet); container.classList.add('is-turning');
     seek(0);
   }
   function seek(progress, options = {}) {
     if (!turn) return;
     turn.progress = Math.max(0, Math.min(1, progress));
-    if (Number.isFinite(options.y)) turn.originY = Math.max(0, Math.min(1, options.y));
+    if (Number.isFinite(options.y)) turn.grabY = Math.max(0, Math.min(1, options.y));
     const physicalProgress = turn.backwards ? 1 - turn.progress : turn.progress;
-    const shape = curlShape(physicalProgress, turn.width, turn.height, turn.originY);
+    const shape = curlShape(physicalProgress, turn.width, turn.height, turn.grabY);
     turn.sheet.dataset.progress = turn.progress.toFixed(4);
     turn.sheet.dataset.curlRadius = shape.radius.toFixed(2);
     drawShadow(turn.shadow, { ...turn, shape });
@@ -336,5 +400,5 @@ export function createBookTurn(container, reducedMotion) {
     });
     if (turn === current) clear();
   }
-  return { prepare, seek, finish, clear };
+  return { prepare, seek, finish, clear, get active() { return Boolean(turn); } };
 }

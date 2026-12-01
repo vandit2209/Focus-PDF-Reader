@@ -33,6 +33,12 @@ async function spread(page, left, right) {
   if (right) await expect(page.locator('.visible-page.right-page')).toHaveAttribute('data-page', String(right - 1));
   else await expect(page.locator('.visible-page.right-page')).toHaveCount(0);
 }
+// Previews stay bounded by the sidebar height, however long the document is.
+async function previews(page) {
+  const count = await page.locator('#pageList').evaluate(e => Math.max(5, Math.ceil(e.clientHeight / 158) + 1));
+  expect(count).toBeLessThan(10);
+  await expect(page.locator('.page-link[data-rendered=true]')).toHaveCount(Math.min(count, Number(await page.locator('#pageCount').textContent())));
+}
 test('spread navigation, odd final page and distant jumps keep a five-page cache', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -55,7 +61,7 @@ test('spread navigation, odd final page and distant jumps keep a five-page cache
   await focused(page, 7);
   await jump(page, 1);
   await expect(page.locator('.pdf-page[data-loaded=true]')).toHaveCount(5);
-  await expect(page.locator('.page-link[data-rendered=true]')).toHaveCount(5);
+  await previews(page);
   expect(await page.locator('.pdf-page').count()).toBeLessThanOrEqual(5);
   expect(errors).toEqual([]);
 });

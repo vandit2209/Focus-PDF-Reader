@@ -15,7 +15,7 @@
         ><span class="brand-icon">m<span>·</span></span
         >margin<span class="brand-tag">A LITTLE MORE FOCUS</span></a
       >
-      <div class="header-actions">
+      <div id="headerActions" class="header-actions">
         <span class="local-label">◉ Files stay on your device</span
         ><button
           id="helpButton"
@@ -23,7 +23,7 @@
           aria-label="Keyboard shortcuts"
         >
           ?</button
-        ><button id="openButton" class="button primary">Open PDF</button>
+        ><button id="recentsButton" class="button">Recents</button><button id="openButton" class="button primary">Open PDF</button>
       </div>
     </header>
     <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden />
@@ -78,112 +78,55 @@
       </footer>
     </main>
     <section id="reader" hidden aria-label="PDF reader">
-      <div class="toolbar">
+      <div id="readerToolbar" class="toolbar">
+        <button id="sidebarToggle" class="icon-button" aria-controls="documentSidebar" aria-expanded="true" aria-label="Hide page sidebar" title="Hide page sidebar">☰</button>
         <div class="document-title">
-          <span class="mini-doc">▤</span>
-          <div>
-            <strong id="fileName"></strong><small id="fileInfo"></small>
-          </div>
+          <strong id="fileName"></strong><small id="fileInfo"></small>
         </div>
         <div class="tool-group focus-control" aria-label="Reading focus">
-          <button id="wordMode" class="segmented active" aria-pressed="true">
-            Word</button
-          ><button id="sentenceMode" class="segmented" aria-pressed="false">
-            Sentence
-          </button>
+          <button id="wordMode" class="segmented active" aria-pressed="true">Word</button
+          ><button id="sentenceMode" class="segmented" aria-pressed="false">Sentence</button>
         </div>
         <div class="tool-group">
-          <button
-            id="highlightButton"
-            class="tool-button"
-            title="Start or finish highlight (Ctrl+H)"
-          >
-            ▰ <span>Highlight</span>
-          </button>
+          <button id="highlightButton" class="tool-button" title="Start or finish highlight (Ctrl+H)">▰ <span>Highlight</span></button>
           <div id="colors" class="colors" aria-label="Highlight color">
-            <button
-              data-color="yellow"
-              class="swatch yellow active"
-              aria-label="Yellow highlight"
-              aria-pressed="true"
-            ></button
-            ><button
-              data-color="green"
-              class="swatch green"
-              aria-label="Green highlight"
-              aria-pressed="false"
-            ></button
-            ><button
-              data-color="blue"
-              class="swatch blue"
-              aria-label="Blue highlight"
-              aria-pressed="false"
-            ></button
-            ><button
-              data-color="red"
-              class="swatch red"
-              aria-label="Red highlight"
-              aria-pressed="false"
-            ></button>
+            <button data-color="yellow" class="swatch yellow active" aria-label="Yellow highlight" aria-pressed="true"></button
+            ><button data-color="green" class="swatch green" aria-label="Green highlight" aria-pressed="false"></button
+            ><button data-color="blue" class="swatch blue" aria-label="Blue highlight" aria-pressed="false"></button
+            ><button data-color="red" class="swatch red" aria-label="Red highlight" aria-pressed="false"></button>
           </div>
-          <button
-            id="underlineButton"
-            class="tool-button"
-            title="Start or finish underline (Ctrl+U)"
-          >
-            <u>U</u><span>Underline</span>
-          </button>
-        </div>
-        <div class="tool-group end-tools">
-          <button
-            id="undoButton"
-            class="icon-button"
-            aria-label="Undo annotation"
-            title="Undo (Ctrl/Cmd+Z)"
-          >
-            ↶</button
-          ><button id="zoomOut" class="icon-button" aria-label="Zoom out">
-            −</button
-          ><button id="zoomLabel" class="zoom-label" title="Fit page width">
-            Fit</button
-          ><button id="zoomIn" class="icon-button" aria-label="Zoom in">
-            +
-          </button>
+          <button id="underlineButton" class="tool-button" title="Start or finish underline (Ctrl+U)"><u>U</u><span>Underline</span></button>
+          <button id="undoButton" class="icon-button" aria-label="Undo annotation" title="Undo (Ctrl/Cmd+Z)">↶</button>
         </div>
       </div>
       <div class="reader-body">
-        <aside class="sidebar">
+        <aside id="documentSidebar" class="page-sidebar">
           <div class="sidebar-title">DOCUMENT <span id="pageCount"></span></div>
           <nav id="pageList" aria-label="Document pages"></nav>
-          <div class="sidebar-tip">
-            <span>MAKE IT YOUR PACE</span>
-            <p>Use the arrow keys to follow the text. Page Up / Down turns pages.</p>
-            <p>Drag an outer paper edge to turn. Hold to refer back mid-turn.</p>
-            <p><kbd>ctrl</kbd> + <kbd>S</kbd><br />Switch word / sentence</p>
-          </div>
         </aside>
-        <div
-          id="viewport"
-          tabindex="0"
-          aria-label="PDF pages. Use arrow keys to move reading focus."
-        >
-          <div class="page-navigation" aria-label="Page navigation">
-            <button id="previousPage" class="icon-button" aria-label="Previous page" title="Previous page (Page Up)">←</button>
-            <label>Page <input id="pageNumber" type="number" min="1" value="1" aria-label="Go to page" /></label>
-            <button id="nextPage" class="icon-button" aria-label="Next page" title="Next page (Page Down)">→</button>
-            <label class="layout-control">Content <select id="bookLayout" aria-label="Book content layout"><option value="single">One side</option><option value="spread">Both sides</option></select></label>
-            <button id="turnHandle" title="Drag left and hold to pause the page turn" aria-label="Drag to turn page">Turn corner ↖</button>
-          </div>
+        <div id="viewport" tabindex="0" aria-label="PDF pages. Use arrow keys to move reading focus.">
           <div id="pages"></div>
         </div>
       </div>
       <div class="statusbar">
-        <span id="status" role="status" aria-live="polite"
-          >Click a word to begin.</span
-        >
-        <div>
-          <span id="annotationCount">0 marks</span
-          ><span id="position">Page 1</span>
+        <span id="status" role="status" aria-live="polite">Click a word to begin.</span>
+        <div class="page-navigation" aria-label="Page navigation">
+          <button id="previousPage" class="icon-button" aria-label="Previous page" title="Previous page (Page Up)">←</button>
+          <input id="pageNumber" type="number" min="1" value="1" aria-label="Go to page" title="Go to page" />
+          <button id="nextPage" class="icon-button" aria-label="Next page" title="Next page (Page Down)">→</button>
+          <span id="position">Page 1</span>
+        </div>
+        <div class="view-controls">
+          <span id="annotationCount">0 marks</span>
+          <select id="bookLayout" class="compact-select" aria-label="Book content layout" title="Show one page, or two facing pages"><option value="single">One side</option><option value="spread">Both sides</option></select>
+          <div class="zoom-controls">
+            <select id="fitMode" class="compact-select" aria-label="Page fit" title="How pages fill the reading area"><option value="auto">Auto fit</option><option value="page">Whole page</option><option value="width">Full width</option></select>
+            <button id="zoomOut" class="icon-button" aria-label="Zoom out">−</button
+            ><button id="zoomLabel" class="zoom-label" title="Return to fit">Fit</button
+            ><button id="zoomIn" class="icon-button" aria-label="Zoom in">+</button>
+          </div>
+          <label class="sensitivity-control" title="Click-and-drag sensitivity: higher turns the page with a shorter drag">Drag <input id="dragSensitivity" type="range" min="50" max="200" step="25" value="100" aria-label="Drag sensitivity" /><output id="dragSensitivityValue" for="dragSensitivity">1×</output></label>
+          <button id="turnHandle" title="Drag left and hold to pause the page turn" aria-label="Drag to turn page">Turn corner ↖</button>
         </div>
       </div>
     </section>
@@ -193,6 +136,16 @@
       </div>
     </div>
     <div id="toast" role="status" hidden></div>
+    <dialog id="recentsDialog" aria-labelledby="recentsTitle">
+      <button id="closeRecents" class="icon-button close-dialog" aria-label="Close recent files">×</button>
+      <span class="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
+      <h2 id="recentsTitle">Recent PDFs</h2>
+      <label for="recentSearch">Search recent files</label>
+      <input id="recentSearch" type="search" placeholder="Search by name or location" autocomplete="off" />
+      <p id="recentMessage" role="status" aria-live="polite"></p>
+      <ul id="recentList" aria-label="Recent PDFs"></ul>
+      <p class="recents-note">Your last 10 PDFs, saved on this device. The browser may hide the original folder location.</p>
+    </dialog>
     <dialog id="helpDialog">
       <button
         id="closeHelp"
@@ -222,6 +175,12 @@
         Click any word to place your focus. Start a mark, move or hover to
         preview, then press the shortcut again to keep it. Ranges work in either
         direction and across pages.
+      </p>
+      <p>
+        Hold and drag a page to turn it, and keep holding to peek. In One side,
+        drag right to go back and left to go forward, anywhere on the page or
+        the empty space beside it. The <strong>Drag</strong> slider sets how far
+        you need to move.
       </p>
       <p>
         On Mac, use the <strong>Control</strong> key for H, S, and U. Marks are

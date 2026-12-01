@@ -29,20 +29,26 @@ async function go(page, number) {
   await expect(page.locator('.turn-sheet')).toHaveCount(0);
   await expect(page.locator('.current-page')).toHaveAttribute('data-page', String(number - 1));
 }
+// Previews stay bounded by the sidebar height, however long the document is.
+async function previews(page) {
+  const count = await page.locator('#pageList').evaluate(e => Math.max(5, Math.ceil(e.clientHeight / 158) + 1));
+  expect(count).toBeLessThan(10);
+  await expect(page.locator('.page-link[data-rendered=true]')).toHaveCount(Math.min(count, Number(await page.locator('#pageCount').textContent())));
+}
 test('100-page PDF indexes five pages, renders five previews, jumps directly and restores evicted marks', async ({ page }) => {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openLarge(page);
   await expect(page.locator('.pdf-page[data-loaded=true]')).toHaveCount(5);
-  await expect(page.locator('.page-link[data-rendered=true]')).toHaveCount(5);
+  await previews(page);
   expect(await page.evaluate(() => window.textRequests.slice().sort((a,b) => a-b))).toEqual([1,2,3,4,5]);
   await page.keyboard.press('Control+h');
   await page.keyboard.press('Control+h');
   await expect(page.locator('#annotationCount')).toHaveText('1 mark');
   await page.locator('#pageList').evaluate(e => { e.scrollTop = 70 * 158; });
   await expect(page.locator('.page-link[data-page="70"]')).toBeVisible();
-  await expect(page.locator('.page-link[data-rendered=true]')).toHaveCount(5);
+  await previews(page);
   expect(await page.evaluate(() => window.textRequests.length)).toBe(5);
   await go(page, 80);
   await expect(page.locator('.pdf-page[data-loaded=true]')).toHaveCount(5);

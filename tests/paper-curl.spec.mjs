@@ -22,7 +22,7 @@ test('paper has a curved surface, can be held at several phases and settles with
   const { x, y, width } = await begin(page);
   await expect(page.locator('.turn-sheet')).toHaveAttribute('data-renderer', 'webgl');
   for (const p of [.16, .35, .55, .78]) {
-    await page.mouse.move(x - width * 2 * p, y - 35 * p, { steps: 5 });
+    await page.mouse.move(x - width * p, y - 35 * p, { steps: 5 });
     const sheet = page.locator('.turn-sheet');
     const progress = Number(await sheet.getAttribute('data-progress'));
     expect(progress).toBeCloseTo(p, 1);
@@ -168,13 +168,13 @@ test('mixed-width reverse content meets the resting page without a horizontal ju
 test('holding the page body lifts a curl, stays at the dragged position, cancels and can be repeated', async ({ page }) => {
   await open(page);
   let leaf = await page.locator('.visible-page.right-page').boundingBox();
-  let x = leaf.x + leaf.width * .7, y = leaf.y + leaf.height * .65;
+  let x = leaf.x + leaf.width * .7, y = leaf.y + Math.min(leaf.height * .65, 400);
   await page.mouse.move(x, y);
   await page.mouse.down();
   const sheet = page.locator('.turn-sheet');
   await expect(sheet).toHaveCount(1);
   expect(Number(await sheet.getAttribute('data-progress'))).toBeGreaterThan(0);
-  await page.mouse.move(x - leaf.width * .7, y - 25, { steps: 6 });
+  await page.mouse.move(x - leaf.width * .35, y - 25, { steps: 6 });
   const held = await sheet.getAttribute('data-progress');
   expect(Number(held)).toBeCloseTo(.35, 1);
   await page.waitForTimeout(550);

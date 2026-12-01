@@ -290,45 +290,45 @@ kbd {
   font-size: 9px;
   letter-spacing: 1.5px;
 }
+/* Two slim bars frame the page; everything else belongs to reading. */
 #reader {
-  height: calc(100dvh - 88px);
+  height: 100dvh;
   display: flex;
   flex-direction: column;
 }
+body.reading { overflow: hidden; }
+body.reading .topbar { display: none; }
 .toolbar {
   display: flex;
-  gap: 16px;
+  gap: 14px;
   align-items: center;
-  min-height: 76px;
-  padding: 12px 25px;
+  min-height: 48px;
+  padding: 4px 14px;
   border-bottom: 1px solid var(--line);
   background: #fff;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
+.toolbar .header-actions { gap: 10px; border-left: 1px solid var(--line); padding-left: 14px; }
+.toolbar .local-label { display: none; }
+.toolbar .button { padding: 7px 13px; font-size: 13px; }
 .document-title {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: baseline;
+  gap: 10px;
   flex: 1;
-  min-width: 150px;
+  min-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .document-title strong {
   font-size: 13px;
-  display: block;
-  max-width: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .document-title small {
-  display: block;
   font-size: 11px;
   color: var(--muted);
-  margin-top: 5px;
-}
-.mini-doc {
-  font-size: 26px;
-  color: #668c7c;
 }
 .tool-group {
   display: flex;
@@ -406,20 +406,21 @@ kbd {
   flex: 1;
   min-height: 0;
 }
-.sidebar {
-  width: 196px;
+.page-sidebar {
+  width: 164px;
   flex-shrink: 0;
   background: #fbfcfb;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  padding: 24px 16px 12px;
+  padding: 14px 10px 0;
 }
+.sidebar-collapsed .page-sidebar { display: none; }
 .sidebar-title {
   font-size: 10px;
   letter-spacing: 1.5px;
   color: #85968c;
-  padding: 0 7px 20px;
+  padding: 0 7px 10px;
   display: flex;
   justify-content: space-between;
 }
@@ -450,34 +451,15 @@ kbd {
   padding: 9px 7px;
   border-radius: 2px;
 }
-.sidebar-tip {
-  border-top: 1px solid var(--line);
-  padding: 18px 7px 0;
-  color: #8b9b90;
-  font-size: 12px;
-  line-height: 1.6;
-}
-.sidebar-tip > span {
-  font-size: 9px;
-  letter-spacing: 1px;
-}
 #viewport {
   flex: 1;
   min-width: 0;
   overflow: auto;
+  /* Fit must not oscillate as scrollbars come and go. */
+  scrollbar-gutter: stable;
   position: relative;
-  scroll-behavior: auto;
   background: #eaf0ed;
-  outline-offset: -3px;
-}
-#pages {
-  padding: 32px;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  gap: 28px;
-  min-width: 100%;
-  width: max-content;
+  outline: none;
 }
 .pdf-page {
   position: relative;
@@ -494,9 +476,9 @@ kbd {
 }
 .page-inner canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
 }
 .textLayer {
   position: absolute;
@@ -542,24 +524,44 @@ kbd {
   border-bottom-style: dashed;
 }
 .statusbar {
-  height: 39px;
+  min-height: 42px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   border-top: 1px solid var(--line);
-  padding: 0 24px;
+  padding: 3px 14px;
   background: #fff;
-  font-size: 11px;
-  color: #7a8b80;
-  gap: 20px;
+  font-size: 12px;
+  color: #577264;
+  gap: 4px 18px;
 }
-.statusbar > div {
+.page-navigation, .view-controls, .zoom-controls, .sensitivity-control {
   display: flex;
-  gap: 25px;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
 }
+.page-navigation { gap: 4px; }
+.view-controls { gap: 14px; }
+.zoom-controls { gap: 2px; }
+#position { margin-left: 6px; font-variant-numeric: tabular-nums; }
+#annotationCount { color: #7a8b80; font-size: 11px; }
+.compact-select, #pageNumber {
+  color: inherit;
+  font: inherit;
+  background: #fff;
+  padding: 5px 6px;
+  border: 1px solid #cbd9d0;
+  border-radius: 5px;
+}
+#pageNumber { width: 54px; text-align: center; }
+#dragSensitivity { width: 84px; accent-color: var(--green); cursor: pointer; }
+#dragSensitivityValue { min-width: 2.9em; font-variant-numeric: tabular-nums; }
 #status {
+  flex: 1;
+  min-width: 60px;
+  font-size: 11px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -677,17 +679,15 @@ dialog p {
     display: none;
   }
   .toolbar {
-    gap: 10px;
-    padding: 10px 16px;
+    gap: 8px;
   }
   .tool-group {
-    padding-left: 10px;
+    padding-left: 8px;
   }
-  .document-title {
-    width: 100%;
-    flex-basis: 100%;
+  .document-title small {
+    display: none;
   }
-  .sidebar {
+  .page-sidebar {
     width: 150px;
   }
   .tool-button span {
@@ -723,17 +723,20 @@ dialog p {
   .welcome-footer span {
     display: none;
   }
-  #reader {
-    height: calc(100dvh - 70px);
-  }
-  .sidebar {
-    display: none;
-  }
   .toolbar {
-    gap: 8px;
+    gap: 4px 6px;
+    padding: 4px 8px;
   }
-  .end-tools {
-    margin-left: auto;
+  .document-title {
+    min-width: 90px;
+  }
+  .toolbar .header-actions {
+    gap: 4px;
+    padding-left: 6px;
+  }
+  .page-sidebar {
+    width: 140px;
+    padding: 10px 4px 0;
   }
   .tool-group {
     gap: 5px;
@@ -748,18 +751,27 @@ dialog p {
   .segmented {
     padding: 7px 8px;
   }
-  #pages {
-    padding: 16px;
-  }
   .statusbar {
-    padding: 0 12px;
+    padding: 3px 8px;
+    gap: 2px 10px;
+    font-size: 11px;
   }
-  .statusbar > div {
-    gap: 10px;
+  .view-controls {
+    gap: 4px 8px;
+    flex-wrap: wrap;
+    justify-content: center;
   }
-  #annotationCount {
+  #status, #annotationCount {
     display: none;
   }
+  #dragSensitivity {
+    width: 64px;
+  }
+}
+/* Below this the controls need their own row under the status line. */
+@media (max-width: 1240px) {
+  .statusbar { flex-wrap: wrap; justify-content: center; }
+  #status { flex-basis: 100%; order: 3; }
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -769,7 +781,7 @@ dialog p {
 }
 
 /* Five lightweight preview rows sit in a virtual, full-document scroll track. */
-#pageList { position: relative; max-height: 632px; min-height: 120px; }
+#pageList { position: relative; min-height: 120px; }
 .page-list-spacer { position: relative; }
 .page-link {
   position: absolute; left: 0; height: 154px; margin: 0;
@@ -783,32 +795,18 @@ dialog p {
 }
 .thumbnail canvas { display: block; max-width: 106px; max-height: 114px; }
 .page-link.active { box-shadow: inset 3px 0 #50745e; }
-.page-navigation {
-  position: sticky; top: 0; left: 0; z-index: 8;
-  width: 100%; display: flex; justify-content: center; align-items: center;
-  gap: 14px; padding: 10px 16px; background: #eaf0edf2; backdrop-filter: blur(8px);
-  color: #577264; font-size: 12px;
-}
-#pageNumber {
-  width: 58px; padding: 5px; color: inherit; font: inherit; text-align: center;
-  border: 1px solid #b9ccbf; border-radius: 4px; background: #ffffffa8;
-}
 #turnHandle { touch-action: none; cursor: grab; padding: 8px; border-radius: 5px; background: #dae5dc; }
 #turnHandle:active { cursor: grabbing; }
 #pages {
   --page-width: 480px; --page-height: 650px;
-  display: block; position: relative; padding: 0;
-  width: calc(var(--page-width) * 2); min-width: 0;
-  height: var(--page-height); margin: 20px auto 40px;
-  perspective: 2200px; isolation: isolate;
-  background: linear-gradient(90deg, #f5f5ef 0%, #fafaf5 48%, #dddcd3 50%, transparent 50%);
-  box-shadow: 0 12px 35px #213f3917;
+  position: relative; height: var(--page-height);
+  isolation: isolate;
 }
 #pages::after {
-  content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 14px;
+  content: ''; position: absolute; top: 0; bottom: 0; width: 14px;
   background: linear-gradient(90deg, #213f3915, transparent); z-index: 5; pointer-events: none;
 }
-.pdf-page { position: absolute; left: 50%; top: 0; visibility: hidden; pointer-events: none; }
+.pdf-page { position: absolute; top: 0; visibility: hidden; pointer-events: none; }
 .pdf-page.current-page { visibility: visible; pointer-events: auto; }
 .turn-sheet {
   position: absolute; z-index: 6; pointer-events: none;
@@ -817,12 +815,20 @@ dialog p {
 .turn-sheet canvas { display: block; position: absolute; inset: 0; }
 .turn-back[hidden] { display: none; }
 #pages.is-turning::after { opacity: .45; }
-@media (max-width: 899px) {
-  #pages { width: calc(var(--page-width) + 16px); margin: 16px auto 32px;
-    background: linear-gradient(90deg, #e3e2d8, #f8f8f1 16px, transparent 16px); }
-  .pdf-page, #pages::after { left: 16px; }
-}
 @media (max-width: 650px) {
-  .page-navigation { gap: 8px; padding: 8px; }
-  #turnHandle { font-size: 11px; }
+  #turnHandle { font-size: 11px; padding: 6px; }
 }
+
+/* A filename always leads its location in the recent-document list. */
+#recentsDialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; }
+#recentsDialog h2 { margin-bottom: 20px; }
+#recentsDialog label { display: block; font-size: 13px; margin-bottom: 8px; }
+#recentSearch { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 7px; font: inherit; color: inherit; background: #fff; }
+#recentMessage, .recents-note { font-size: 12px; color: var(--muted); line-height: 1.6; }
+#recentList { padding: 0; margin: 12px 0; list-style: none; }
+#recentList li + li { border-top: 1px solid var(--line); }
+.recent-file { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 14px 10px; text-align: left; border-radius: 5px; overflow-wrap: anywhere; }
+.recent-file:hover { background: #edf3ef; }
+.recent-file strong { font-size: 14px; font-weight: 600; }
+.recent-location { font-size: 12px; color: var(--muted); line-height: 1.5; }
+@media (max-width: 650px) { .header-actions { gap: 6px; } #recentsButton { padding: 9px 6px; font-size: 12px; } }

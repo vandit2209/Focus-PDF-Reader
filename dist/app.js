@@ -8,6 +8,7 @@ import {
 import { highlightRects } from "./highlight-geometry.js";
 import { pageWindow, comparePosition } from "./page-window.js";
 import { createBookTurn } from "./book-turn.js";
+import { createRecentFiles } from "./recent-files.js";
 pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.mjs";
 const $ = (id) => document.getElementById(id);
 const palette = {
@@ -46,6 +47,25 @@ const state = {
 };
 try { state.layout = localStorage.getItem("margin:book-layout") === "spread" ? "spread" : "single"; } catch {}
 $("bookLayout").value = state.layout;
+let dragSensitivity = 1, sidebarCollapsed = innerWidth <= 900, fitMode = 'auto';
+try {
+  const savedSensitivity = Number(localStorage.getItem('margin:drag-sensitivity'));
+  if (savedSensitivity >= .5 && savedSensitivity <= 2) dragSensitivity = savedSensitivity;
+  const savedSidebar = localStorage.getItem('margin:sidebar-collapsed');
+  if (savedSidebar !== null) sidebarCollapsed = savedSidebar === 'true';
+  const savedFit = localStorage.getItem('margin:fit-mode');
+  if (['auto', 'page', 'width'].includes(savedFit)) fitMode = savedFit;
+} catch {}
+$("dragSensitivity").value = dragSensitivity * 100;
+$("dragSensitivityValue").value = `${dragSensitivity}×`;
+$("fitMode").value = fitMode;
+function syncSidebar() {
+  $("reader").classList.toggle('sidebar-collapsed', sidebarCollapsed);
+  $("sidebarToggle").setAttribute('aria-expanded', String(!sidebarCollapsed));
+  $("sidebarToggle").setAttribute('aria-label', sidebarCollapsed ? 'Show page sidebar' : 'Hide page sidebar');
+  $("sidebarToggle").title = sidebarCollapsed ? 'Show page sidebar' : 'Hide page sidebar';
+}
+syncSidebar();
 let toastTimer,
   dragDepth = 0;
 function toast(message) {
@@ -54,6 +74,10 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").hidden = true), 4800);
 }
+const recentFiles = createRecentFiles({
+  onOpen: (file, metadata) => openPDF(file, metadata),
+  onError: toast,
+});
 function status(message) {
   $("status").textContent = message;
 }
@@ -169,34 +193,57 @@ function cacheWindow(target, previous = null) {
   const required = [...visiblePages(target), ...(previous === null ? [] : visiblePages(previous))];
   return [...new Set([...required, ...pageWindow(target, state.pages.length)])].slice(0, 5);
 }
+// Below this width a single page (or each facing page) is uncomfortable to read,
+// so Auto prefers scrolling over shrinking; above it Auto shows the whole page.
+const COMFORT = { single: 1200, spread: 740 };
+const GUTTER = 16, EDGE = 12;
+function fitScale(page, spread) {
+  const viewport = $("viewport");
+  const width = Math.max(80, viewport.clientWidth - 2 * EDGE - (spread ? 0 : GUTTER)) / (spread ? 2 : 1);
+  const height = Math.max(80, viewport.clientHeight - 2 * EDGE);
+  const fitWidth = width / page.width, fitPage = Math.min(fitWidth, height / page.height);
+  if (fitMode === 'width') return fitWidth;
+  if (fitMode === 'page') return fitPage;
+  return Math.min(fitWidth, Math.max(fitPage, COMFORT[spread ? 'spread' : 'single'] / page.width));
+}
+// Smallest CSS length that is a whole number of device pixels, also under browser zoom.
+function pixelStep() {
+  const dpr = devicePixelRatio || 1;
+  for (let css = 1; css <= 10; css++)
+    if (Math.abs(css * dpr - Math.round(css * dpr)) < .001) return css;
+  return 1 / dpr;
+}
 function layoutPages() {
   const spread = state.layout === 'spread';
   $("pages").classList.toggle('two-sided', spread);
-  const available = Math.max(100,
-    ($("viewport").clientWidth - (innerWidth < 900 ? 48 : 64)) / (spread || innerWidth >= 900 ? 2 : 1));
+  const step = pixelStep(), snap = length => Math.round(length / step) * step;
   const visible = visiblePages().map(i => state.pages[i]).filter(p => p?.shell);
   const active = state.pages[state.current];
-  const baseWidth = Math.max(...visible.map(p => p.width), active?.width || 1);
-  const baseHeight = Math.max(...visible.map(p => p.height), active?.height || 1);
-  const scale = state.zoom ?? Math.min(available / baseWidth, 1.2);
-  const size = state.turnSize || { width: baseWidth * scale, height: baseHeight * scale };
+  if (!active?.shell) return;
+  const base = {
+    width: Math.max(...visible.map(p => p.width), active.width),
+    height: Math.max(...visible.map(p => p.height), active.height),
+  };
+  // Whole pixels keep the resting page and the lifted sheet on one grid.
+  const scale = snap(base.width * (state.zoom ?? fitScale(base, spread))) / base.width;
+  const size = state.turnSize || { width: snap(base.width * scale), height: snap(base.height * scale) };
   for (const p of state.pages) {
     if (!p.shell) continue;
-    p.scale = spread || state.turnSize
-      ? Math.min(size.width / p.width, size.height / p.height)
-      : state.zoom ?? Math.min(available / p.width, 1.2);
-    p.shell.style.width = `${p.width * p.scale}px`;
-    p.shell.style.height = `${p.height * p.scale}px`;
+    const fitted = spread || state.turnSize ? Math.min(size.width / p.width, size.height / p.height)
+      : state.zoom ?? fitScale(p, false);
+    p.scale = snap(p.width * fitted) / p.width;
+    p.shell.style.width = `${snap(p.width * p.scale)}px`;
+    p.shell.style.height = `${snap(p.height * p.scale)}px`;
     p.inner.style.transform = `scale(${p.scale})`;
-    if (p.rendered && p.shell.getBoundingClientRect().bottom > 0 && p.shell.getBoundingClientRect().top < innerHeight)
-      void renderCanvas(p, state.generation);
   }
-  if (active?.shell) {
-    $("pages").style.setProperty('--page-width', `${size.width}px`);
-    $("pages").style.setProperty('--page-height', `${size.height}px`);
-    $("pages").style.setProperty('--spine-x', `${spread || innerWidth >= 900 ? size.width : 16}px`);
-  }
+  const spine = spread ? size.width : GUTTER;
+  const center = (room, length) => snap(Math.max(EDGE, (room - length) / 2));
+  for (const [name, value] of [['page-width', size.width], ['page-height', size.height], ['spine-x', spine],
+    ['page-left', center($("viewport").clientWidth, spine + size.width)],
+    ['page-top', center($("viewport").clientHeight, size.height)]])
+    $("pages").style.setProperty(`--${name}`, `${value}px`);
   $("zoomLabel").textContent = state.zoom ? `${Math.round(state.zoom * 100)}%` : "Fit";
+  scheduleRefine();
 }
 function drawRange(start, end, type, color, extra) {
   const continuous =
@@ -255,6 +302,9 @@ function updatePosition() {
   $("nextPage").disabled = !state.ready || state.navigating || pageTarget(1) >= state.pages.length;
   $("turnHandle").setAttribute("aria-disabled", String(!state.ready || state.navigating || pageTarget(1) >= state.pages.length));
   $("bookLayout").disabled = !state.ready || state.navigating;
+  $("sidebarToggle").disabled = state.navigating;
+  $("fitMode").disabled = state.navigating;
+  $("dragSensitivity").disabled = state.navigating;
   for (const button of $("pageList").querySelectorAll('.page-link')) {
     const active = Number(button.dataset.page) === state.current;
     button.classList.toggle('active', active);
@@ -270,7 +320,7 @@ function keepVisible() {
   if (!state.words.length || !state.pages[state.current]?.wordIds.length) return;
   const viewport = $("viewport"),
     viewBox = viewport.getBoundingClientRect();
-  const visibleTop = viewBox.top + document.querySelector(".page-navigation").offsetHeight;
+  const visibleTop = viewBox.top;
   const [start, end] = focusRange(state.index, state.mode, state.sentences);
   const boxes = [];
   for (let i = start; i <= end; i++) {
@@ -362,35 +412,83 @@ function undo(redo = false) {
     updatePosition();
   }
 }
-async function renderCanvas(p, generation) {
-  const ratio = Math.min(4, (devicePixelRatio || 1) * Math.max(1, p.scale));
-  if ((p.rendered && p.quality >= ratio) || p.rendering) return;
-  p.rendering = true;
-  const canvas = p.canvas;
-  try {
-    p.canvas.width = Math.ceil(p.width * ratio);
-    p.canvas.height = Math.ceil(p.height * ratio);
-    p.renderTask = p.pdfPage.render({
-      canvasContext: p.canvas.getContext("2d"),
-      viewport: p.viewport,
-      transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0],
-    });
-    await p.renderTask.promise;
-    if (generation === state.generation && p.canvas === canvas) {
-      p.rendered = true;
-      p.quality = ratio;
-      p.shell.dataset.rendered = "true";
+const MAX_PIXELS = 48e6; // Largest bitmap for a page being read (about 192 MB).
+const SMOOTH_PIXELS = 12e6; // Budget for hidden neighbors and for oversampling 1x displays.
+function rasterRatio(p) {
+  const dpr = devicePixelRatio || 1;
+  const area = p.width * p.height * p.scale ** 2;
+  // A bent page samples between pixels, so ordinary displays get a doubled raster when
+  // it is affordable. Only whole multiples: anything between would soften resting text.
+  const doubled = dpr * Math.ceil(2 / dpr);
+  const density = area * doubled ** 2 <= SMOOTH_PIXELS ? Math.max(dpr, doubled) : dpr;
+  const budget = p.shell.classList.contains('visible-page') || p.turning ? MAX_PIXELS : SMOOTH_PIXELS;
+  return Math.min(p.scale * density, 16384 / Math.max(p.width, p.height), Math.sqrt(budget / (p.width * p.height)));
+}
+/** Rasterize into a detached canvas and swap it in only when complete. The
+ * previous image stays on screen meanwhile, so zooming, resizing or a failed
+ * render can never leave the reader looking at an empty page. */
+function renderCanvas(p, generation) {
+  if (generation !== state.generation || !p.shell) return Promise.resolve();
+  const ratio = rasterRatio(p);
+  const matches = value => Math.abs(value / ratio - 1) < .005;
+  if (p.job && matches(p.job.ratio)) return p.job.promise;
+  p.job?.task?.cancel();
+  p.job = null;
+  if (p.rendered && matches(p.wanted)) return Promise.resolve();
+  const job = { ratio, task: null };
+  p.job = job;
+  job.promise = (async () => {
+    let attempt = ratio;
+    for (;;) {
+      const canvas = document.createElement('canvas');
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.width = Math.max(1, Math.round(p.width * attempt));
+      canvas.height = Math.max(1, Math.round(p.height * attempt));
+      try {
+        const canvasContext = canvas.getContext('2d');
+        if (!canvasContext) throw Error('the browser is out of drawing memory');
+        job.task = p.pdfPage.render({ canvasContext, viewport: p.viewport,
+          transform: [attempt, 0, 0, attempt, 0, 0] });
+        await job.task.promise;
+        if (p.job !== job) { canvas.width = canvas.height = 0; return; }
+        // An integer-sized box scaled by the inverse density maps bitmap pixels straight
+        // onto device pixels. Fractional CSS sizes would be snapped, blurring the text.
+        canvas.style.width = `${canvas.width}px`;
+        canvas.style.height = `${canvas.height}px`;
+        canvas.style.transform = `scale(${1 / attempt})`;
+        const old = p.canvas;
+        old.replaceWith(canvas);
+        old.width = old.height = 0;
+        Object.assign(p, { canvas, rendered: true, quality: attempt, wanted: ratio });
+        p.shell.dataset.rendered = 'true';
+        return;
+      } catch (error) {
+        canvas.width = canvas.height = 0;
+        if (p.job !== job || error.name === 'RenderingCancelledException') return;
+        // Usually memory pressure: a softer page is far better than a blank one.
+        if (attempt > ratio / 5) { attempt /= 2; continue; }
+        toast(`Page ${p.number} could not render: ${error.message}`);
+        return;
+      }
     }
-  } catch (error) {
-    if (
-      generation === state.generation && p.canvas === canvas &&
-      error.name !== "RenderingCancelledException"
-    ) {
-      toast(`Page ${p.number} could not render: ${error.message}`);
+  })().finally(() => { if (p.job === job) p.job = null; });
+  return job.promise;
+}
+// Sharpen after layout settles: what is on screen first, then its neighbors.
+let refineTimer, refineToken = 0;
+function scheduleRefine() {
+  clearTimeout(refineTimer);
+  const token = ++refineToken;
+  refineTimer = setTimeout(async () => {
+    const generation = state.generation;
+    const order = state.pages.filter(p => p.shell && p.rendered)
+      .sort((a, b) => Math.abs(a.number - 1 - state.current) - Math.abs(b.number - 1 - state.current));
+    const seen = p => p.shell?.classList.contains('visible-page');
+    for (const p of [...order.filter(seen), ...order.filter(p => !seen(p))]) {
+      if (token !== refineToken || generation !== state.generation || state.navigating) return;
+      if (p.shell) await renderCanvas(p, generation);
     }
-  } finally {
-    p.rendering = false;
-  }
+  }, 80);
 }
 function extractWords(p, textLayer, content) {
   const items = content.items.filter((item) => typeof item.str === "string");
@@ -545,12 +643,13 @@ function showCurrent() {
   layoutPages();
 }
 function releasePage(p) {
-  p.renderTask?.cancel();
+  p.job?.task?.cancel();
+  p.job = null;
   p.textLayer?.cancel();
   p.shell?.remove();
   if (p.canvas) p.canvas.width = p.canvas.height = 0;
   Object.assign(p, { shell: null, inner: null, canvas: null, marks: null, textLayer: null,
-    words: [], wordIds: [], loaded: false, rendered: false, quality: 0, renderTask: null });
+    words: [], wordIds: [], loaded: false, rendered: false, quality: 0, wanted: 0 });
   if (!p.thumbTask) p.pdfPage?.cleanup();
   p.pdfPage = null;
 }
@@ -645,6 +744,13 @@ async function warmPages() {
   state.loading = promise;
   return promise;
 }
+// The turning sheet only needs pixels where it can be seen, which keeps the GPU
+// surface at full display density even when the page itself is zoomed far larger.
+function visibleRegion() {
+  const viewport = $("viewport"), box = viewport.getBoundingClientRect(), page = $("pages").getBoundingClientRect();
+  return { left: box.left - page.left, top: box.top - page.top,
+    right: box.left + viewport.clientWidth - page.left, bottom: box.top + viewport.clientHeight - page.top };
+}
 async function navigatePage(target, options = {}) {
   if (!state.ready || state.navigating || target < 0 || target >= state.pages.length) return;
   state.userMoved = true;
@@ -654,7 +760,7 @@ async function navigatePage(target, options = {}) {
   const previousScroll = { top: $("viewport").scrollTop, left: $("viewport").scrollLeft };
   const backwards = target < previous;
   const turning = spreadStart(target) !== spreadStart(previous);
-  let cancelled = false;
+  let cancelled = false, turners = [];
   state.navigating = true;
   if (turning) state.turnSize = {
     width: parseFloat($("pages").style.getPropertyValue('--page-width')),
@@ -675,19 +781,25 @@ async function navigatePage(target, options = {}) {
       const fromLeaf = spread ? state.pages[previousStart + 1] : state.pages[previous];
       const toLeaf = spread ? state.pages[nextStart + 1] : to;
       const backPage = spread ? state.pages[backwards ? previousStart : nextStart] : null;
-      // A zoom may still be refining a cached canvas. Snapshot only complete pages.
-      await Promise.all([fromLeaf, toLeaf, backPage].filter(Boolean).map(p => p.renderTask?.promise.catch(() => {})));
+      // Hidden neighbors may be held at a smaller raster; lift only full-resolution leaves.
+      layoutPages();
+      turners = [fromLeaf, toLeaf, backPage].filter(p => p?.shell);
+      for (const p of turners) p.turning = true;
+      await Promise.all(turners.map(p => renderCanvas(p, generation)));
       if (generation !== state.generation) return;
+      // A held sheet must stay under the pointer, including midway down a zoomed page.
+      if (!options.drag) {
+        $("viewport").scrollTop = 0;
+        $("viewport").scrollLeft = 0;
+      }
       book.prepare(fromLeaf || null, toLeaf || null, backwards, {
         ...state.turnSize, backPage,
-        corner: options.drag?.corner || 'bottom', originY: options.drag?.originY ?? 1,
+        clip: visibleRegion(), step: pixelStep(), corner: options.drag?.corner || 'bottom', originY: options.drag?.originY ?? 1,
       });
       state.turnSlots = spread
         ? { left: backwards ? nextStart : previousStart, right: backwards ? previousStart + 1 : nextStart + 1 }
         : { left: null, right: backwards ? previous : target };
       showCurrent();
-      $("viewport").scrollTop = 0;
-      $("viewport").scrollLeft = 0;
       if (options.drag) {
         options.drag.ready = true;
         book.seek(options.drag.progress, { y: options.drag.y, corner: options.drag.corner });
@@ -726,6 +838,7 @@ async function navigatePage(target, options = {}) {
       toast(error.message);
     }
   } finally {
+    for (const p of turners) p.turning = false;
     if (generation === state.generation) {
       state.navigating = false;
       showCurrent();
@@ -753,8 +866,9 @@ function scrollSidebarToPage(index) {
 function requestThumbnails() {
   if (!state.pdf || !$("pageList").clientHeight) return;
   const first = Math.min(state.pages.length - 1, Math.floor($("pageList").scrollTop / THUMB_ROW));
-  const start = Math.max(0, Math.min(first, state.pages.length - 5));
-  state.thumbDesired = new Set(Array.from({ length: Math.min(5, state.pages.length) }, (_, i) => start + i));
+  const count = Math.min(state.pages.length, Math.max(5, Math.ceil($("pageList").clientHeight / THUMB_ROW) + 1));
+  const start = Math.max(0, Math.min(first, state.pages.length - count));
+  state.thumbDesired = new Set(Array.from({ length: count }, (_, i) => start + i));
   for (const p of state.pages) {
     if (p.button && !state.thumbDesired.has(p.number - 1)) {
       p.thumbTask?.cancel();
@@ -835,6 +949,27 @@ $("pageNumber").onchange = e => {
   if (Number.isInteger(page) && page >= 1 && page <= state.pages.length) void navigatePage(page - 1);
   else e.target.value = state.current + 1;
 };
+$("sidebarToggle").onclick = () => {
+  if (state.navigating) return;
+  sidebarCollapsed = !sidebarCollapsed;
+  try { localStorage.setItem('margin:sidebar-collapsed', sidebarCollapsed); } catch {}
+  syncSidebar();
+  layoutPages();
+  requestThumbnails();
+};
+$("fitMode").onchange = e => {
+  fitMode = e.target.value;
+  state.zoom = null;
+  try { localStorage.setItem('margin:fit-mode', fitMode); } catch {}
+  layoutPages();
+  keepVisible();
+  $("viewport").focus({ preventScroll: true });
+};
+$("dragSensitivity").oninput = e => {
+  dragSensitivity = Number(e.target.value) / 100;
+  $("dragSensitivityValue").value = `${dragSensitivity}×`;
+  try { localStorage.setItem('margin:drag-sensitivity', dragSensitivity); } catch {}
+};
 $("bookLayout").onchange = async e => {
   if (state.navigating) return;
   state.layout = e.target.value === 'spread' ? 'spread' : 'single';
@@ -859,12 +994,12 @@ function beginDrag(e, direction, originY, capture = e.currentTarget) {
   e.preventDefault();
   cancelPendingDrag();
   suppressTurnClick = true;
-  capture.setPointerCapture(e.pointerId);
+  try { capture.setPointerCapture(e.pointerId); } catch { return; } // Already released.
   let release;
   const released = new Promise(resolve => { release = resolve; });
   const bounds = $("pages").getBoundingClientRect();
-  drag = { startX: e.clientX, startY: e.clientY, startedAt: performance.now(), moved: false, direction, pointerId: e.pointerId,
-    width: parseFloat($("pages").style.getPropertyValue('--page-width')),
+  drag = { startX: e.clientX, startY: e.clientY, startedAt: performance.now(), moved: false, direction, pointerId: e.pointerId, sensitivity: dragSensitivity,
+    travel: (state.layout === 'spread' ? 2 : 1) * parseFloat($("pages").style.getPropertyValue('--page-width')),
     pageTop: bounds.top, height: bounds.height, originY, y: originY,
     corner: originY < .5 ? 'top' : 'bottom',
     tapToTurn: capture === $("turnHandle") || Boolean(e.target.closest('.page-turn-edge')),
@@ -884,13 +1019,32 @@ $("pages").addEventListener('pointerdown', e => {
     beginDrag(e, Number(edge.dataset.turnDirection), originY);
   } else if (leaf && e.pointerType === 'mouse' && e.button === 0 && !state.pending && !state.navigating && state.ready) {
     // Delay page-body grabs so ordinary word clicks keep their reading behavior.
-    const direction = leaf.classList.contains('left-page') ? -1 : 1;
-    pendingDrag = { event: e, direction, originY, timer: setTimeout(() => {
-      const pending = pendingDrag;
-      if (pending) beginDrag(pending.event, pending.direction, pending.originY, $("pages"));
-    }, 180) };
+    const leafBounds = leaf.getBoundingClientRect();
+    const single = state.layout === 'single';
+    queueDrag(e, single ? (e.clientX < leafBounds.x + leafBounds.width / 2 ? -1 : 1)
+      : leaf.classList.contains('left-page') ? -1 : 1, originY, single);
   }
 });
+// A still hold lifts the nearest side. In One side a drag names its own direction.
+function queueDrag(event, direction, originY, eitherWay) {
+  pendingDrag = { event, direction, originY, eitherWay, timer: setTimeout(() => {
+    const pending = pendingDrag;
+    if (pending) beginDrag(pending.event, pending.direction, pending.originY, $("pages"));
+  }, 180) };
+}
+// The empty space beside the page belongs to the book too.
+$("viewport").addEventListener('pointerdown', e => {
+  if (e.target !== $("viewport") || e.pointerType !== 'mouse' || e.button !== 0 ||
+    state.pending || state.navigating || !state.ready) return;
+  const viewport = $("viewport"), box = viewport.getBoundingClientRect(), page = $("pages").getBoundingClientRect();
+  if (e.clientX > box.left + viewport.clientWidth || e.clientY > box.top + viewport.clientHeight) return;
+  const side = e.clientX < page.left ? -1 : e.clientX > page.right ? 1 : 0;
+  if (!side) return;
+  cancelPendingDrag();
+  queueDrag(e, side, Math.max(0, Math.min(1, (e.clientY - page.top) / page.height)), state.layout === 'single');
+});
+// The lifted sheet is drawn for the current scroll position, so hold it still.
+$("viewport").addEventListener('wheel', e => { if (book.active) e.preventDefault(); }, { passive: false });
 $("pages").addEventListener('click', e => {
   if (!suppressTurnClick) return;
   e.preventDefault();
@@ -902,7 +1056,7 @@ window.addEventListener('pointermove', e => {
   if (!pending || e.pointerId !== pending.event.pointerId) return;
   const dx = e.clientX - pending.event.clientX, dy = e.clientY - pending.event.clientY;
   if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
-    beginDrag(pending.event, pending.direction, pending.originY, $("pages"));
+    beginDrag(pending.event, pending.eitherWay ? (dx < 0 ? 1 : -1) : pending.direction, pending.originY, $("pages"));
     moveDrag(e);
   } else if (Math.abs(dy) > 8) cancelPendingDrag();
 });
@@ -916,7 +1070,7 @@ window.addEventListener('blur', () => {
 function moveDrag(e) {
   if (!drag || e.pointerId !== drag.pointerId) return;
   drag.moved ||= Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 6;
-  drag.progress = Math.max(0, Math.min(1, drag.direction * (drag.startX - e.clientX) / (2 * drag.width)));
+  drag.progress = Math.max(0, Math.min(1, drag.direction * (drag.startX - e.clientX) * drag.sensitivity / drag.travel));
   drag.y = Math.max(-.25, Math.min(1.25, (e.clientY - drag.pageTop) / drag.height));
   if (e.currentTarget === $("turnHandle")) drag.y = drag.originY;
   if (drag.ready) book.seek(drag.progress, { y: drag.y, corner: drag.corner });
@@ -936,7 +1090,7 @@ for (const element of [$("turnHandle"), $("pages")]) {
 }
 $("turnHandle").onclick = e => { if (e.detail === 0) void navigatePage(pageTarget(1)); };
 
-async function openPDF(file) {
+async function openPDF(file, metadata = {}) {
   if (!file) return;
   if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
     toast("Please choose a PDF file.");
@@ -948,7 +1102,7 @@ async function openPDF(file) {
   cancelPendingDrag();
   if (drag) { drag.commit = false; drag.release(); drag = null; }
   book.clear();
-  for (const p of state.pages) { p.renderTask?.cancel(); p.thumbTask?.cancel(); p.textLayer?.cancel(); }
+  for (const p of state.pages) { p.job?.task?.cancel(); p.job = null; p.thumbTask?.cancel(); p.textLayer?.cancel(); }
   if ($("passwordDialog").open) $("passwordDialog").close("cancel");
   await state.task?.destroy();
   if (generation !== state.generation) return;
@@ -968,6 +1122,8 @@ async function openPDF(file) {
   });
   $("welcome").hidden = true;
   $("reader").hidden = false;
+  document.body.classList.add('reading');
+  $("readerToolbar").append($("headerActions"));
   $("pages").replaceChildren();
   $("viewport").scrollTop = 0;
   $("pageList").replaceChildren();
@@ -1007,7 +1163,15 @@ async function openPDF(file) {
     applyRestoredPosition();
     paint();
     updatePosition();
-    $("fileInfo").textContent = `${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'} · saved locally`;
+    const summary = `${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}`;
+    $("fileInfo").textContent = summary;
+    // Browser storage can be slow or stuck. Reading never waits for it.
+    recentFiles.remember(file, metadata)
+      .catch(() => {
+        if (generation === state.generation)
+          toast('This PDF opened, but could not be saved to Recents. Browser storage may be unavailable or full.');
+      })
+      .then(() => { if (generation === state.generation) $("fileInfo").textContent = `${summary} · saved locally`; });
     if (state.legacy?.marks.length) toast('Older marks are preserved and will appear as their preceding pages are visited.');
     void warmPages();
     requestThumbnails();
@@ -1037,6 +1201,7 @@ $("demoButton").onclick = async () => {
       new File([await response.blob()], "A little more focus.pdf", {
         type: "application/pdf",
       }),
+      { location: "Built-in sample · /sample.pdf", id: "built-in-sample" },
     );
   } catch (error) {
     toast(error.message);
@@ -1058,8 +1223,8 @@ for (const swatch of $("colors").children)
   };
 function zoom(delta) {
   state.zoom = Math.max(
-    0.3,
-    Math.min(2.5, (state.zoom ?? state.pages[state.current]?.scale ?? 1) + delta),
+    0.1,
+    Math.min(5, (state.zoom ?? state.pages[state.current]?.scale ?? 1) + delta),
   );
   layoutPages();
   keepVisible();
