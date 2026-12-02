@@ -53,6 +53,8 @@ Margin's local server (`npm start`) gives the page access to real files, so noth
 
 ## As a website
 
+Live at **https://vandit2209.github.io/Focus-PDF-Reader/**. Every push to `main` publishes `dist` there through [.github/workflows/pages.yml](.github/workflows/pages.yml) after the unit tests pass; it can also be run by hand from the Actions tab. (One-time setup: repository **Settings → Pages → Source: GitHub Actions**.)
+
 `dist` is a complete static site and works from a subfolder, such as GitHub Pages. PDFs are never uploaded. What a website may do with files depends on the browser:
 
 - **Chrome and Edge on a computer:** the first mark asks once for permission, then changes are saved back into the chosen or dropped file, exactly as with the local server. Marks, images and PDF copies are then not kept in the browser; Recents holds only a pointer to the file and asks again when it is reopened, unless the browser is told to always allow it.
