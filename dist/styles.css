@@ -298,6 +298,11 @@ kbd {
 }
 body.reading { overflow: hidden; }
 body.reading .topbar { display: none; }
+/* The logo leads home from the reader, as it does on the welcome page. */
+.home-link { display: inline-flex; flex-shrink: 0; text-decoration: none; border-radius: 7px; }
+.home-link .brand-icon { width: 26px; height: 27px; border-radius: 7px; font-size: 22px; line-height: 21px; }
+.home-link:hover .brand-icon { filter: brightness(1.15); }
+.home-link:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .toolbar {
   display: flex;
   gap: 14px;

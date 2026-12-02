@@ -95,6 +95,7 @@ function arrangeControls() {
     if (reading) $("moreButton").before($("headerActions"));
     document.querySelector('.statusbar').append($("viewControls"));
   }
+  if (!reading) document.querySelector('.topbar').append($("headerActions"));
 }
 function closeMore() {
   $("morePanel").hidden = true;
@@ -2074,12 +2075,11 @@ async function liftMarks(pdf) {
     return null;
   }
 }
-async function openPDF(file, metadata = {}) {
-  if (!file) return;
-  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
-    toast("Please choose a PDF file.");
-    return;
-  }
+/**
+ * Let go of the open document. Its marks are kept first (save() journals them),
+ * so it reopens exactly as it was. Null when a newer open or close took over.
+ */
+async function releaseDocument() {
   closeMarkMenu();
   ask.close();
   save();
@@ -2095,7 +2095,7 @@ async function openPDF(file, metadata = {}) {
   for (const p of state.pages) { p.job?.task?.cancel(); p.job = null; p.thumbTask?.cancel(); p.textLayer?.cancel(); }
   if ($("passwordDialog").open) $("passwordDialog").close("cancel");
   await state.task?.destroy();
-  if (generation !== state.generation) return;
+  if (generation !== state.generation) return null;
   Object.assign(state, {
     pages: [],
     words: [],
@@ -2112,9 +2112,20 @@ async function openPDF(file, metadata = {}) {
     thumbDesired: new Set(), thumbLoading: null, counts: [], legacy: null,
     restorePosition: null, userMoved: false,
   });
+  return generation;
+}
+async function openPDF(file, metadata = {}) {
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+    toast("Please choose a PDF file.");
+    return;
+  }
+  const generation = await releaseDocument();
+  if (generation === null) return;
   $("welcome").hidden = true;
   $("reader").hidden = false;
   document.body.classList.add('reading');
+  if (history.state?.margin !== 'reader') history.pushState({ margin: 'reader' }, '', '#read');
   arrangeControls();
   closeMore();
   $("pages").replaceChildren();
@@ -2231,6 +2242,35 @@ async function chooseFile() {
     if (error.name !== 'AbortError') $("fileInput").click();
   }
 }
+/** Close the document and show the welcome page. */
+async function goHome() {
+  if (!document.body.classList.contains('reading')) return;
+  // A file that saves itself gets the last marks now; otherwise they wait in this browser as usual.
+  if (state.dirty && canAutosave() && !state.saving) await saveToPDF(true);
+  if (await releaseDocument() === null) return;
+  $("pages").replaceChildren();
+  $("pageList").replaceChildren();
+  $("reader").hidden = true;
+  $("welcome").hidden = false;
+  document.body.classList.remove('reading');
+  arrangeControls();
+  closeMore();
+  status('');
+  updateControls();
+}
+// The address says whether a document is open (#read), so the logo and Back both lead home.
+const homeAddress = () => location.pathname + location.search;
+if (history.state?.margin === 'reader' || location.hash === '#read') history.replaceState(null, '', homeAddress()); // Nothing is open after a reload.
+$("homeLink").onclick = (e) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return; // A new tab or window opens home.
+  e.preventDefault();
+  if (history.state?.margin === 'reader') history.back();
+  else { history.replaceState(null, '', homeAddress()); void goHome(); }
+};
+window.addEventListener('popstate', () => {
+  if (history.state?.margin !== 'reader') void goHome();
+  else if (!document.body.classList.contains('reading')) history.replaceState(null, '', homeAddress()); // Forward to a closed document.
+});
 $("openButton").onclick = $("dropZone").onclick = () => void chooseFile();
 $("fileInput").onchange = (e) => {
   void openPDF(e.target.files[0]);
