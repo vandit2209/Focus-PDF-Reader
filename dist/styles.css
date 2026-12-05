@@ -582,6 +582,20 @@ body.reading .topbar { display: none; }
 .textLayer span {
   cursor: pointer;
 }
+/* Outside select mode a drag on text is a page gesture; pdf_viewer.css makes spans selectable. */
+.textLayer :is(span, br) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Select text mode (or a held Option/Alt key) gives the mouse ordinary text selection. */
+#pages.selecting-text .textLayer,
+#pages.selecting-text .textLayer :is(span, br) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+#pages.selecting-text .textLayer span {
+  cursor: text;
+}
 .marks-layer {
   position: absolute;
   inset: 0;

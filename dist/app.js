@@ -1650,6 +1650,7 @@ async function loadPage(p, generation) {
     shell.append(message);
   }
   inner.addEventListener('click', e => {
+    if (pageSelection()) return; // The end of a text selection, not a word choice.
     const id = hitWord(p, e);
     if (id >= 0) {
       const marking = state.pending;
@@ -1937,6 +1938,45 @@ $("bookLayout").onchange = async e => {
   keepVisible();
   $("viewport").focus({ preventScroll: true });
 };
+// ---- Text selection. A drag on the page turns it, so selecting is a mode,
+// or Option/Alt held for a single drag. A selection keeps the text selectable
+// until it is cleared, so the copy that follows still sees it.
+let selectMode = false, altHeld = false;
+try { selectMode = localStorage.getItem('margin:select-text') === 'true'; } catch {}
+function pageSelection() {
+  const selection = getSelection();
+  return selection && !selection.isCollapsed && $("pages").contains(selection.anchorNode) ? selection : null;
+}
+function syncSelecting() {
+  $("pages").classList.toggle('selecting-text', selectMode || altHeld || Boolean(pageSelection()));
+}
+function setSelectMode(on) {
+  selectMode = on;
+  try { localStorage.setItem('margin:select-text', on); } catch {}
+  $("selectTextButton").classList.toggle('active', on);
+  $("selectTextButton").setAttribute('aria-pressed', String(on));
+  if (!on) pageSelection()?.removeAllRanges();
+  syncSelecting();
+}
+$("selectTextButton").onclick = () => {
+  setSelectMode(!selectMode);
+  $("viewport").focus({ preventScroll: true });
+};
+for (const type of ['keydown', 'keyup']) window.addEventListener(type, e => {
+  if (e.altKey !== altHeld) { altHeld = e.altKey; syncSelecting(); }
+});
+window.addEventListener('blur', () => { altHeld = false; syncSelecting(); });
+document.addEventListener('selectionchange', syncSelecting);
+// Copy what the page means rather than its font tricks (ligatures, compatibility forms).
+document.addEventListener('copy', e => {
+  const selection = pageSelection();
+  if (!selection) return;
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', pdfjs.normalizeUnicode(selection.toString()).replaceAll('\0', ''));
+  toast('Copied to the clipboard.');
+});
+const selectingText = e => selectMode || e.altKey;
+setSelectMode(selectMode);
 let drag = null, pendingDrag = null, suppressTurnClick = false;
 function cancelPendingDrag() {
   if (!pendingDrag) return;
@@ -1972,8 +2012,16 @@ $("pages").addEventListener('pointerdown', e => {
   const bounds = $("pages").getBoundingClientRect();
   const originY = (e.clientY - bounds.top) / bounds.height;
   if (originY < 0 || originY > 1) return;
+  if (e.altKey !== altHeld) { altHeld = e.altKey; syncSelecting(); } // Alt pressed while away.
+  // A plain left click outside select mode drops an old selection before the page reacts.
+  if (e.button === 0 && !e.ctrlKey && !edge && !selectingText(e) && pageSelection()) {
+    getSelection().removeAllRanges();
+    syncSelecting();
+  }
   if (edge) {
     beginDrag(e, Number(edge.dataset.turnDirection), originY);
+  } else if (selectingText(e)) {
+    // The drag belongs to the text selection.
   } else if (leaf && e.pointerType === 'touch' && e.isPrimary && $("pages").classList.contains('swipe')
     && !state.pending && !state.navigating && state.ready) {
     pendingDrag = { event: e, direction: 1, originY, eitherWay: true };
@@ -2374,7 +2422,13 @@ document.addEventListener("keydown", (e) => {
     undo(e.shiftKey);
     return;
   }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && key === 't') {
+    e.preventDefault();
+    if (!e.repeat) setSelectMode(!selectMode);
+    return;
+  }
   if (key === "escape") {
+    pageSelection()?.removeAllRanges();
     closeMarkMenu();
     state.pending = null;
     paint();
