@@ -2405,9 +2405,10 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) noteHere(key === 'q');
     return;
   }
-  if (['pagedown', 'pageup'].includes(key)) {
+  const shiftArrow = e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && ['arrowleft', 'arrowright'].includes(key);
+  if (['pagedown', 'pageup'].includes(key) || shiftArrow) {
     e.preventDefault();
-    void navigatePage(pageTarget(key === 'pagedown' ? 1 : -1));
+    void navigatePage(pageTarget(['pagedown', 'arrowright'].includes(key) ? 1 : -1));
     return;
   }
   if (e.ctrlKey && !e.metaKey && !e.altKey && ["h", "s", "u"].includes(key)) {
