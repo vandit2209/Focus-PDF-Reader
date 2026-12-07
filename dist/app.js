@@ -81,6 +81,65 @@ function syncSidebar() {
   $("sidebarToggle").title = sidebarCollapsed ? 'Show page sidebar' : 'Hide page sidebar';
 }
 syncSidebar();
+// ---- The sidebar's width follows a drag on its edge and is remembered.
+const SIDEBAR_MIN = 140;
+let sidebarWidth = null; // null: the stylesheet's width
+try {
+  const saved = Number(localStorage.getItem('margin:sidebar-width'));
+  if (saved >= SIDEBAR_MIN) sidebarWidth = saved;
+} catch {}
+const sidebarMax = () => Math.max(SIDEBAR_MIN, Math.min(640, Math.round(innerWidth * .5)));
+function applySidebarWidth() {
+  const reader = $("reader"), resizer = $("sidebarResizer");
+  if (sidebarWidth) reader.style.setProperty('--sidebar-width', `${Math.min(sidebarWidth, sidebarMax())}px`);
+  else reader.style.removeProperty('--sidebar-width');
+  resizer.setAttribute('aria-valuemin', SIDEBAR_MIN);
+  resizer.setAttribute('aria-valuemax', sidebarMax());
+  resizer.setAttribute('aria-valuenow', Math.round($("documentSidebar").getBoundingClientRect().width) || SIDEBAR_MIN);
+}
+function sidebarResized(final) {
+  applySidebarWidth();
+  if (final) try {
+    if (sidebarWidth) localStorage.setItem('margin:sidebar-width', sidebarWidth);
+    else localStorage.removeItem('margin:sidebar-width');
+  } catch {}
+  if (state.ready && !state.navigating) layoutPages();
+  requestThumbnails();
+}
+applySidebarWidth();
+$("sidebarResizer").addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const resizer = e.currentTarget, start = e.clientX, from = $("documentSidebar").getBoundingClientRect().width;
+  resizer.setPointerCapture(e.pointerId);
+  document.body.classList.add('resizing-sidebar');
+  let frame = 0;
+  const move = event => {
+    sidebarWidth = Math.round(Math.max(SIDEBAR_MIN, Math.min(sidebarMax(), from + event.clientX - start)));
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; sidebarResized(false); });
+  };
+  const end = () => {
+    resizer.removeEventListener('pointermove', move);
+    resizer.removeEventListener('lostpointercapture', end);
+    cancelAnimationFrame(frame);
+    document.body.classList.remove('resizing-sidebar');
+    sidebarResized(true);
+  };
+  resizer.addEventListener('pointermove', move);
+  resizer.addEventListener('lostpointercapture', end);
+});
+$("sidebarResizer").addEventListener('dblclick', () => { sidebarWidth = null; sidebarResized(true); });
+$("sidebarResizer").addEventListener('keydown', e => {
+  const step = e.shiftKey ? 48 : 16;
+  const delta = { ArrowLeft: -step, ArrowRight: step }[e.key];
+  if (!delta && !['Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation(); // Arrows here size the sidebar rather than move the reading focus.
+  const now = $("documentSidebar").getBoundingClientRect().width;
+  sidebarWidth = e.key === 'Home' ? SIDEBAR_MIN : e.key === 'End' ? sidebarMax()
+    : Math.round(Math.max(SIDEBAR_MIN, Math.min(sidebarMax(), now + delta)));
+  sidebarResized(true);
+});
 // Keep in step with the phone block in styles.css.
 const phone = matchMedia('(max-width: 650px), (max-height: 480px)');
 function arrangeControls() {
@@ -1805,26 +1864,49 @@ async function navigatePage(target, options = {}) {
     }
   }
 }
-const THUMB_ROW = 202;
-// Keep in step with .thumbnail in styles.css (its inner size, inside the border).
-const THUMB_WIDTH = 122, THUMB_HEIGHT = 158;
+// Previews take the sidebar's width and the first page's shape. Every row has the same
+// height so the list can stay virtual: only the previews in view exist.
+const thumbs = { width: 0, height: 0, row: 202, aspect: 1.294, timer: 0 };
+const thumbKey = () => `${thumbs.width}x${thumbs.height}@${devicePixelRatio || 1}`;
+/** Fit previews to the sidebar as it is now; true when their size changed. */
+function measureThumbs() {
+  const list = $("pageList");
+  if (!list.clientWidth) return false; // Hidden: keep the last size.
+  // The row's padding (16) and the preview's border (2), plus a little air.
+  const width = Math.max(60, list.clientWidth - 22), height = Math.round(width * thumbs.aspect);
+  if (width === thumbs.width && height === thumbs.height) return false;
+  const top = list.scrollTop / thumbs.row;
+  // Inside a row: padding 16, border 2, gap 7, label 14; then 5 between rows.
+  Object.assign(thumbs, { width, height, row: height + 44 });
+  list.style.setProperty('--thumb-width', `${width + 2}px`);
+  list.style.setProperty('--thumb-height', `${height + 2}px`);
+  list.style.setProperty('--thumb-row', `${thumbs.row - 5}px`);
+  const spacer = list.firstChild;
+  if (spacer) spacer.style.height = `${state.pages.length * thumbs.row}px`;
+  for (const p of state.pages) if (p.button) p.button.style.top = `${(p.number - 1) * thumbs.row}px`;
+  list.scrollTop = top * thumbs.row; // The same page stays at the top.
+  return true;
+}
 function buildPageList() {
   const spacer = document.createElement('div');
   spacer.className = 'page-list-spacer';
-  spacer.style.height = `${state.pages.length * THUMB_ROW}px`;
   $("pageList").replaceChildren(spacer);
+  thumbs.width = thumbs.height = 0;
+  measureThumbs();
+  spacer.style.height = `${state.pages.length * thumbs.row}px`;
   scrollSidebarToPage(state.current);
 }
 function scrollSidebarToPage(index) {
   const list = $("pageList");
-  if (index * THUMB_ROW < list.scrollTop || (index + 1) * THUMB_ROW > list.scrollTop + list.clientHeight)
-    list.scrollTop = Math.max(0, index * THUMB_ROW - THUMB_ROW);
+  if (index * thumbs.row < list.scrollTop || (index + 1) * thumbs.row > list.scrollTop + list.clientHeight)
+    list.scrollTop = Math.max(0, index * thumbs.row - thumbs.row);
   requestThumbnails();
 }
 function requestThumbnails() {
   if (!state.pdf || !$("pageList").clientHeight) return;
-  const first = Math.min(state.pages.length - 1, Math.floor($("pageList").scrollTop / THUMB_ROW));
-  const count = Math.min(state.pages.length, Math.max(5, Math.ceil($("pageList").clientHeight / THUMB_ROW) + 1));
+  const resized = measureThumbs();
+  const first = Math.min(state.pages.length - 1, Math.floor($("pageList").scrollTop / thumbs.row));
+  const count = Math.min(state.pages.length, Math.max(5, Math.ceil($("pageList").clientHeight / thumbs.row) + 1));
   const start = Math.max(0, Math.min(first, state.pages.length - count));
   state.thumbDesired = new Set(Array.from({ length: count }, (_, i) => start + i));
   for (const p of state.pages) {
@@ -1834,6 +1916,7 @@ function requestThumbnails() {
       p.button = null;
       if (p.thumbnail) p.thumbnail.width = p.thumbnail.height = 0;
       p.thumbnail = null;
+      p.thumbKey = null;
     }
   }
   for (const i of state.thumbDesired) {
@@ -1842,7 +1925,7 @@ function requestThumbnails() {
     const button = document.createElement('button');
     button.className = 'page-link';
     button.dataset.page = i;
-    button.style.top = `${i * THUMB_ROW}px`;
+    button.style.top = `${i * thumbs.row}px`;
     button.setAttribute('aria-label', `Page ${i + 1}`);
     const preview = document.createElement('div');
     preview.className = 'thumbnail';
@@ -1855,7 +1938,10 @@ function requestThumbnails() {
     p.button = button;
   }
   if (state.ready) updatePosition();
-  void warmThumbnails();
+  // While the sidebar is being resized, shown previews stretch; redraw once it settles.
+  clearTimeout(thumbs.timer);
+  if (resized && state.pages.some(p => p.thumbKey)) thumbs.timer = setTimeout(() => void warmThumbnails(), 160);
+  else void warmThumbnails();
 }
 // A preview may zoom in on the content at most this much, so a sparse page is not blown up.
 const THUMB_ZOOM = 2;
@@ -1891,13 +1977,12 @@ function contentBox(canvas) {
 }
 function thumbnailFrom(source, density) {
   const box = contentBox(source);
-  const scale = Math.min(THUMB_WIDTH / box.w, THUMB_HEIGHT / box.h); // CSS pixels per source pixel
+  const scale = Math.min(thumbs.width / box.w, thumbs.height / box.h); // CSS pixels per source pixel
   const canvas = document.createElement('canvas');
   canvas.setAttribute('aria-hidden', 'true');
+  // Sized for the box; CSS fits it while a resize waits for a redraw.
   canvas.width = Math.max(1, Math.round(box.w * scale * density));
   canvas.height = Math.max(1, Math.round(box.h * scale * density));
-  canvas.style.width = `${canvas.width / density}px`;
-  canvas.style.height = `${canvas.height / density}px`;
   const context = canvas.getContext('2d');
   context.imageSmoothingQuality = 'high';
   context.drawImage(source, box.x, box.y, box.w, box.h, 0, 0, canvas.width, canvas.height);
@@ -1905,12 +1990,13 @@ function thumbnailFrom(source, density) {
   return canvas;
 }
 async function warmThumbnails() {
-  if (state.thumbLoading) return;
+  if (state.thumbLoading || !thumbs.width) return;
   const generation = state.generation, pdf = state.pdf;
   state.thumbLoading = true;
   try {
     while (generation === state.generation) {
-      const i = [...state.thumbDesired].find(i => !state.pages[i].thumbnail && !state.pages[i].thumbFailed);
+      const key = thumbKey();
+      const i = [...state.thumbDesired].find(i => state.pages[i].thumbKey !== key && !state.pages[i].thumbFailed);
       if (i === undefined) break;
       const p = state.pages[i], button = p.button;
       const pdfPage = await pdf.getPage(i + 1);
@@ -1919,8 +2005,9 @@ async function warmThumbnails() {
       // Render with room to zoom in on the content, then draw a sharp, cropped preview from it.
       const base = pdfPage.getViewport({ scale: 1 });
       const density = Math.min(Math.max(devicePixelRatio || 1, 1), 3);
-      const viewport = pdfPage.getViewport({
-        scale: Math.min(THUMB_WIDTH / base.width, THUMB_HEIGHT / base.height) * density * THUMB_ZOOM });
+      const fit = Math.min(thumbs.width / base.width, thumbs.height / base.height);
+      // Room to zoom in on the content, within a bounded bitmap for very wide sidebars.
+      const viewport = pdfPage.getViewport({ scale: fit * Math.min(density * THUMB_ZOOM, 2400 / (fit * Math.max(base.width, base.height))) });
       const source = document.createElement('canvas');
       source.width = Math.ceil(viewport.width);
       source.height = Math.ceil(viewport.height);
@@ -1931,6 +2018,7 @@ async function warmThumbnails() {
         if (generation === state.generation && button === p.button) {
           const canvas = thumbnailFrom(source, density);
           p.thumbnail = canvas;
+          p.thumbKey = key;
           button.querySelector('.thumbnail').replaceChildren(canvas);
           button.dataset.rendered = 'true';
         }
@@ -2262,6 +2350,9 @@ async function openPDF(file, metadata = {}) {
     state.stamp = { size: file.size, lastModified: file.lastModified };
     state.pdf = pdf;
     state.pages = Array.from({ length: pdf.numPages }, (_, i) => ({ number: i + 1, wordIds: [], words: [] }));
+    const firstPage = (await pdf.getPage(1)).getViewport({ scale: 1 });
+    if (generation !== state.generation) return;
+    thumbs.aspect = Math.max(.5, Math.min(2, firstPage.height / firstPage.width));
     state.key = `margin:v2:${pdf.fingerprints[0]}`;
     $("pageCount").textContent = pdf.numPages;
     images.forget();
@@ -2423,6 +2514,7 @@ $("zoomLabel").onclick = () => {
 $("helpButton").onclick = () => $("helpDialog").showModal();
 $("closeHelp").onclick = () => $("helpDialog").close();
 window.addEventListener("resize", () => {
+  applySidebarWidth();
   layoutPages();
   requestThumbnails();
 });

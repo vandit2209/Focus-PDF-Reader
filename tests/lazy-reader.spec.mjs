@@ -31,7 +31,7 @@ async function go(page, number) {
 }
 // Previews stay bounded by the sidebar height, however long the document is.
 async function previews(page) {
-  const count = await page.locator('#pageList').evaluate(e => Math.max(5, Math.ceil(e.clientHeight / 202) + 1));
+  const count = await page.locator('#pageList').evaluate(e => Math.max(5, Math.ceil(e.clientHeight / (parseFloat(getComputedStyle(e).getPropertyValue('--thumb-row')) + 5)) + 1));
   expect(count).toBeLessThan(10);
   await expect(page.locator('.page-link[data-rendered=true]')).toHaveCount(Math.min(count, Number(await page.locator('#pageCount').textContent())));
 }
@@ -46,7 +46,7 @@ test('100-page PDF indexes five pages, renders five previews, jumps directly and
   await page.keyboard.press('Control+h');
   await page.keyboard.press('Control+h');
   await expect(page.locator('#annotationCount')).toHaveText('1 mark');
-  await page.locator('#pageList').evaluate(e => { e.scrollTop = 70 * 158; });
+  await page.locator('#pageList').evaluate(e => { e.scrollTop = 70 * (parseFloat(getComputedStyle(e).getPropertyValue('--thumb-row')) + 5); });
   await expect(page.locator('.page-link[data-page="70"]')).toBeVisible();
   await previews(page);
   expect(await page.evaluate(() => window.textRequests.length)).toBe(5);
