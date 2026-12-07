@@ -42,7 +42,7 @@ async function spread(page, left, right) {
 }
 // Previews stay bounded by the sidebar height, however long the document is.
 async function previews(page) {
-  const count = await page.locator('#pageList').evaluate(e => Math.max(5, Math.ceil(e.clientHeight / 158) + 1));
+  const count = await page.locator('#pageList').evaluate(e => Math.max(5, Math.ceil(e.clientHeight / 202) + 1));
   expect(count).toBeLessThan(10);
   await expect(page.locator('.page-link[data-rendered=true]')).toHaveCount(Math.min(count, Number(await page.locator('#pageCount').textContent())));
 }
