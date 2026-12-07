@@ -412,7 +412,7 @@ body.reading .topbar { display: none; }
   min-height: 0;
 }
 .page-sidebar {
-  width: 164px;
+  width: var(--sidebar-width, 196px);
   flex-shrink: 0;
   background: #fbfcfb;
   border-right: 1px solid var(--line);
@@ -421,7 +421,15 @@ body.reading .topbar { display: none; }
   padding: 14px 10px 0;
 }
 .sidebar-collapsed .page-sidebar { display: none; }
-.page-sidebar:not([data-tab="pages"]) { width: 290px; }
+.page-sidebar:not([data-tab="pages"]) { width: max(290px, var(--sidebar-width, 0px)); }
+/* A drag on the sidebar's edge sets --sidebar-width (app.js). */
+.sidebar-resizer { flex: 0 0 auto; width: 9px; margin: 0 -5px 0 -4px; position: relative; z-index: 5;
+  cursor: col-resize; touch-action: none; outline: none; }
+.sidebar-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; transition: background .15s; }
+.sidebar-resizer:hover::after, .sidebar-resizer:focus-visible::after, .resizing-sidebar .sidebar-resizer::after {
+  left: 3px; width: 3px; background: #7d9e88; }
+.sidebar-collapsed .sidebar-resizer { display: none; }
+body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; user-select: none; }
 .sidebar-tabs { display: flex; gap: 2px; padding-bottom: 10px; }
 .sidebar-tabs button { flex: 1; font-size: 11px; padding: 6px 3px; border-radius: 5px; color: #6f8277; white-space: nowrap; }
 .sidebar-tabs button[aria-selected="true"] { background: #e9f0e9; color: var(--green); }
@@ -793,7 +801,7 @@ dialog p {
     display: none;
   }
   .page-sidebar {
-    width: 150px;
+    width: var(--sidebar-width, 170px);
   }
   .tool-button span {
     display: none;
@@ -846,20 +854,22 @@ dialog p {
 }
 
 /* Five lightweight preview rows sit in a virtual, full-document scroll track. */
-#pageList { position: relative; min-height: 120px; }
+#pageList { position: relative; min-height: 120px; scrollbar-gutter: stable; } /* A scrollbar must not resize the previews. */
 .page-list-spacer { position: relative; }
 .page-link {
-  position: absolute; left: 0; height: 198px; margin: 0;
+  position: absolute; left: 0; height: var(--thumb-row, 198px); margin: 0;
   flex-direction: column; justify-content: center; gap: 7px; padding: 8px;
 }
-.page-link span { border: 0; padding: 0; background: none; font-size: 11px; }
+.page-link span { border: 0; padding: 0; background: none; font-size: 11px; line-height: 14px; }
 .thumbnail {
-  /* app.js draws previews for this inner size (THUMB_WIDTH, THUMB_HEIGHT). */
-  width: 124px; height: 160px; display: grid; place-items: center;
+  /* app.js sizes previews to the sidebar (measureThumbs). */
+  width: var(--thumb-width, 124px); height: var(--thumb-height, 160px); display: grid; place-items: center;
+  flex-shrink: 0;
   background: #fff; border: 1px solid #d6dfd8; box-shadow: 0 2px 5px #21403312;
   font-size: 13px; color: #7a8b80;
 }
-.thumbnail canvas { display: block; max-width: 122px; max-height: 158px; }
+.thumbnail { position: relative; }
+.thumbnail canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .page-link.active { box-shadow: inset 3px 0 #50745e; }
 #turnHandle { touch-action: none; cursor: grab; padding: 8px; border-radius: 5px; background: #dae5dc; }
 #turnHandle:active { cursor: grabbing; }
@@ -939,6 +949,7 @@ dialog p {
   .reader-body { position: relative; }
   .page-sidebar, .page-sidebar:not([data-tab="pages"]) { position: absolute; z-index: 12; left: 0; top: 0; bottom: 0; width: min(320px, 86%); box-shadow: 8px 0 34px #18352830; }
   #pagesPanel #pageList { width: 150px; }
+  .sidebar-resizer { display: none; }
   .sidebar-tabs button { padding: 11px 4px; font-size: 13px; }
   #askPanel { width: 100% !important; }
   .ask-header .icon-button { min-width: 42px; height: 42px; }
