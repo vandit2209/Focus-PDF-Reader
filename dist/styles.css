@@ -849,16 +849,17 @@ dialog p {
 #pageList { position: relative; min-height: 120px; }
 .page-list-spacer { position: relative; }
 .page-link {
-  position: absolute; left: 0; height: 154px; margin: 0;
+  position: absolute; left: 0; height: 198px; margin: 0;
   flex-direction: column; justify-content: center; gap: 7px; padding: 8px;
 }
 .page-link span { border: 0; padding: 0; background: none; font-size: 11px; }
 .thumbnail {
-  width: 108px; height: 116px; display: grid; place-items: center;
+  /* app.js draws previews for this inner size (THUMB_WIDTH, THUMB_HEIGHT). */
+  width: 124px; height: 160px; display: grid; place-items: center;
   background: #fff; border: 1px solid #d6dfd8; box-shadow: 0 2px 5px #21403312;
   font-size: 13px; color: #7a8b80;
 }
-.thumbnail canvas { display: block; max-width: 106px; max-height: 114px; }
+.thumbnail canvas { display: block; max-width: 122px; max-height: 158px; }
 .page-link.active { box-shadow: inset 3px 0 #50745e; }
 #turnHandle { touch-action: none; cursor: grab; padding: 8px; border-radius: 5px; background: #dae5dc; }
 #turnHandle:active { cursor: grabbing; }

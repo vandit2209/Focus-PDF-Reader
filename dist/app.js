@@ -1805,7 +1805,9 @@ async function navigatePage(target, options = {}) {
     }
   }
 }
-const THUMB_ROW = 158;
+const THUMB_ROW = 202;
+// Keep in step with .thumbnail in styles.css (its inner size, inside the border).
+const THUMB_WIDTH = 122, THUMB_HEIGHT = 158;
 function buildPageList() {
   const spacer = document.createElement('div');
   spacer.className = 'page-list-spacer';
@@ -1855,6 +1857,53 @@ function requestThumbnails() {
   if (state.ready) updatePosition();
   void warmThumbnails();
 }
+// A preview may zoom in on the content at most this much, so a sparse page is not blown up.
+const THUMB_ZOOM = 2;
+/** The page's inked area: blank margins are left out of the preview, where they only shrink the text. */
+function contentBox(canvas) {
+  const { width, height } = canvas;
+  const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+  let left = width, right = -1, top = height, bottom = -1;
+  for (let y = 0; y < height; y++) {
+    let row = y * width * 4;
+    for (let x = 0; x < width; x++, row += 4) {
+      if (data[row + 3] < 16 || (data[row] > 236 && data[row + 1] > 236 && data[row + 2] > 236)) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      bottom = y;
+    }
+  }
+  if (right < 0) return { x: 0, y: 0, w: width, h: height }; // A blank page shows whole.
+  // A little paper around the content, and never closer than THUMB_ZOOM allows.
+  const pad = Math.round(Math.min(width, height) * .03);
+  const fit = (start, end, size) => {
+    let a = Math.max(0, start - pad), b = Math.min(size, end + 1 + pad);
+    const least = Math.ceil(size / THUMB_ZOOM);
+    if (b - a < least) {
+      a = Math.max(0, Math.min(size - least, Math.round((a + b - least) / 2)));
+      b = a + least;
+    }
+    return [a, b - a];
+  };
+  const [x, w] = fit(left, right, width), [y, h] = fit(top, bottom, height);
+  return { x, y, w, h };
+}
+function thumbnailFrom(source, density) {
+  const box = contentBox(source);
+  const scale = Math.min(THUMB_WIDTH / box.w, THUMB_HEIGHT / box.h); // CSS pixels per source pixel
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.width = Math.max(1, Math.round(box.w * scale * density));
+  canvas.height = Math.max(1, Math.round(box.h * scale * density));
+  canvas.style.width = `${canvas.width / density}px`;
+  canvas.style.height = `${canvas.height / density}px`;
+  const context = canvas.getContext('2d');
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(source, box.x, box.y, box.w, box.h, 0, 0, canvas.width, canvas.height);
+  source.width = source.height = 0;
+  return canvas;
+}
 async function warmThumbnails() {
   if (state.thumbLoading) return;
   const generation = state.generation, pdf = state.pdf;
@@ -1867,17 +1916,21 @@ async function warmThumbnails() {
       const pdfPage = await pdf.getPage(i + 1);
       if (generation !== state.generation) return;
       if (button !== p.button) continue;
+      // Render with room to zoom in on the content, then draw a sharp, cropped preview from it.
       const base = pdfPage.getViewport({ scale: 1 });
-      const viewport = pdfPage.getViewport({ scale: Math.min(108 / base.width, 116 / base.height) * Math.min(devicePixelRatio || 1, 2) });
-      const canvas = document.createElement('canvas');
-      canvas.setAttribute('aria-hidden', 'true');
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      p.thumbnail = canvas;
+      const density = Math.min(Math.max(devicePixelRatio || 1, 1), 3);
+      const viewport = pdfPage.getViewport({
+        scale: Math.min(THUMB_WIDTH / base.width, THUMB_HEIGHT / base.height) * density * THUMB_ZOOM });
+      const source = document.createElement('canvas');
+      source.width = Math.ceil(viewport.width);
+      source.height = Math.ceil(viewport.height);
+      p.thumbnail = source;
       try {
-        p.thumbTask = pdfPage.render({ canvasContext: canvas.getContext('2d'), viewport });
+        p.thumbTask = pdfPage.render({ canvasContext: source.getContext('2d', { willReadFrequently: true }), viewport });
         await p.thumbTask.promise;
         if (generation === state.generation && button === p.button) {
+          const canvas = thumbnailFrom(source, density);
+          p.thumbnail = canvas;
           button.querySelector('.thumbnail').replaceChildren(canvas);
           button.dataset.rendered = 'true';
         }
