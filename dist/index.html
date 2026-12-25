@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Nothing shown here, such as an answer or its diagrams, may contact another site. -->
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:; media-src 'none'; font-src 'self' data: blob:; connect-src 'self' data: blob:; frame-src 'none'; object-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#163e35" />
     <title>Margin — A little more focus.</title>
@@ -154,7 +156,8 @@
           <button id="askExcerpt" title="Go to this sentence"></button>
           <label for="askQuestion">Question</label>
           <textarea id="askQuestion" rows="2" placeholder="What do you want to find out?"></textarea>
-          <label for="askAnswer">Answer</label>
+          <div class="answer-head"><label for="askAnswer">Answer</label><button id="answerEdit" class="tool-button" hidden>Edit</button></div>
+          <div id="answerView" class="answer-view" tabindex="-1" aria-label="Formatted answer" hidden></div>
           <textarea id="askAnswer" rows="6" placeholder="Write an answer. Paste or drop images here too."></textarea>
           <section id="aiPanel" class="ai-panel" aria-label="ChatGPT" hidden>
             <div id="aiSignedOut">
@@ -171,10 +174,12 @@
                 <select id="aiModel" class="compact-select" aria-label="ChatGPT model"></select>
               </div>
               <div id="aiDraft" class="ai-draft" aria-live="off" hidden></div>
-              <p>Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></p>
+              <label class="ai-check"><input id="aiPageOnly" type="checkbox" />This page only (uses less)</label>
+              <p id="aiUsage" hidden></p>
+              <p>Using ChatGPT plan · <a id="aiManage" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" title="Opens your ChatGPT usage in a small window">Manage usage</a></p>
               <details>
                 <summary id="aiEmail"></summary>
-                <p>Asking sends your question, the marked sentence, the document name and the text of the pages around it to OpenAI. Images and the PDF file are not sent.</p>
+                <p>Asking sends your question, the marked sentence, the document name and the text of the pages around it (or just its own page, if you choose that) to OpenAI. Images and the PDF file are not sent.</p>
                 <button id="aiSwitch" class="tool-button">Use another account</button>
                 <button id="aiSignOut" class="tool-button">Sign out</button>
               </details>

@@ -148,7 +148,13 @@ test('cross-window marks keep their endpoints, and legacy marks migrate without 
   await go(page, 18);
   await page.keyboard.press('Control+u');
   await go(page, 10);
-  expect(await page.locator('.current-page .mark.saved.underline').count()).toBeGreaterThan(2);
+  // A page between the endpoints is underlined across all of its text.
+  expect(await page.evaluate(() => {
+    const extent = selector => { const boxes = [...document.querySelectorAll(`.current-page ${selector}`)].map(n => n.getBoundingClientRect()).filter(b => b.width);
+      return [Math.min(...boxes.map(b => b.left)), Math.max(...boxes.map(b => b.right))]; };
+    const line = extent('.mark.saved.underline'), text = extent('.textLayer span');
+    return Math.max(Math.abs(line[0] - text[0]), Math.abs(line[1] - text[1]));
+  })).toBeLessThan(4);
   await go(page, 21);
   await page.reload();
   await page.locator('#fileInput').setInputFiles({ name: 'large.pdf', mimeType: 'application/pdf', buffer: fixture });

@@ -4,3 +4,6 @@ test-results/
 playwright-report/
 tests/*.png
 tests/math-paper.pdf
+
+# ChatGPT sign-in; normally kept outside the project, in Margin's folder.
+chatgpt.json*

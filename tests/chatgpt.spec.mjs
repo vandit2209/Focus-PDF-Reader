@@ -34,6 +34,20 @@ test('sign in, ask about a sentence, stop, and sign out', async ({ page, context
     const sent = fake.requests.at(-1).body.input[0].content;
     expect(sent).toContain('What does this mean?');
     expect(sent).toContain('--- Page 1 ---');
+    expect(sent).toContain('--- Page 2 ---');
+    await expect(page.locator('#aiUsage')).toHaveText('This answer: 1,234 tokens (1,200 sent) · Margin today: 1 question, 1,234 tokens');
+    await page.locator('#aiPageOnly').check();
+    await page.locator('#aiAsk').click();
+    await expect(page.locator('#aiUsage')).toContainText('Margin today: 2 questions, 2,468 tokens');
+    expect(fake.requests.at(-1).body.input[0].content).toContain('--- Page 1 ---');
+    expect(fake.requests.at(-1).body.input[0].content).not.toContain('--- Page 2 ---');
+    await context.route('https://chatgpt.com/**', route => route.fulfill({ body: 'usage page' }));
+    const usage = context.waitForEvent('page');
+    await page.locator('#aiManage').click();
+    const usagePage = await usage;
+    await expect(usagePage).toHaveURL('https://chatgpt.com/settings/usage');
+    expect(await usagePage.evaluate(() => [innerWidth, window.opener])).toEqual([520, null]);
+    await usagePage.close();
     await page.screenshot({ path: 'tests/chatgpt-panel.png' });
     // Stopping keeps what arrived.
     fake.events = [{ type: 'response.output_text.delta', delta: 'Partial' }, { wait: 5000 }];
