@@ -24,6 +24,7 @@ Drop a PDF anywhere on the window, choose **Open PDF**, or try the built-in samp
 | Previous / next word or sentence | Left / right arrow |
 | Previous / next visual line in word mode | Up / down arrow |
 | Previous / next sentence in sentence mode | Up / down arrow |
+| Next / previous sentence by touch, in sentence mode | Swipe up / down with one finger |
 | Previous / next page (or spread) | Shift + left / right arrow, or Page Up / Page Down |
 | Toggle word and sentence focus | **Control + S**, including on Mac |
 | Start / finish highlighting | **Control + H** |
@@ -86,7 +87,7 @@ Click a mark to recolor it, add a note, turn it into a question, or remove it. *
 
 A question or note is underlined and bracketed over exactly its sentence, with a numbered badge (Q1, N1) beside that sentence’s own column: right, else left, else a small tab on its first word. Hovering the badge emphasizes the sentence. Questions open in a resizable panel beside the page with a question, a written answer and up to 40 images added by paste, drop or file. Images zoom about the cursor (scroll, pinch, +/−), move by dragging, and open full screen. They are kept as PNG or JPEG (at most 4000 pixels a side) inside the PDF: other apps see the question and answer as a comment, and Margin restores the images. Images make the PDF larger by their own size. **Search** reads the text of every page, ignoring case and accents and joining words hyphenated across lines; Enter and Shift + Enter step through matches.
 
-On a phone-sized window the occasional controls move into **⋯**, the sidebar becomes a drawer, Auto fit crops blank side margins so the text fills the screen, and horizontal swipes turn pages.
+On a phone-sized window the occasional controls move into **⋯**, the sidebar becomes a drawer, Auto fit crops blank side margins so the text fills the screen, and horizontal swipes turn pages. In sentence mode, swipe up for the next sentence and down for the previous one; the page follows along. In word mode a vertical swipe scrolls as usual.
 
 PDF.js renders the original page, including embedded fonts, equations, fractions, superscripts, and subscripts. Focus/mark geometry comes from its text layer using browser character ranges, so the app does not retype or reflow equations. The first page becomes readable before neighboring pages finish preparing. At most five full pages (canvas and selectable text) are retained around the reading position. A separate window of small sidebar previews, just enough to fill the sidebar, follows sidebar scrolling. Drag the sidebar’s edge to make it wider (up to half the window) and its previews grow with it, keeping the page’s shape; the width is remembered, arrow keys resize it when the edge is focused, and a double-click restores the default. Previews leave out blank page margins, at most halving the page in each direction, and are redrawn at display density after each resize so their text stays legible. Pages are redrawn off screen and swapped in when complete, so zooming and resizing never show an empty page; hidden neighbors use a smaller memory budget, and a failed render is retried at lower resolution. Opening a document never waits for Recents storage. Distant jumps load their destination window directly; pages outside these windows are released. The local PDF file itself is still read into memory for PDF.js.
 

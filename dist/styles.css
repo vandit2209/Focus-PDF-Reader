@@ -531,6 +531,9 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 .entry-answer { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; padding-left: 8px; border-left: 2px solid #8fb39b; color: #4d6a58; }
 .offscreen-page { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
 #pages.swipe { touch-action: pan-y pinch-zoom; }
+/* Sentence focus: up and down belong to the sentences (see syncLineSwipe). */
+#viewport.line-swipe:not(:has(.selecting-text)) { touch-action: pan-x pinch-zoom; }
+#viewport.line-swipe #pages.swipe:not(.selecting-text) { touch-action: pinch-zoom; }
 #pageList {
   overflow: auto;
   flex: 1;

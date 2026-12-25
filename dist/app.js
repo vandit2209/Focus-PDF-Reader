@@ -581,6 +581,13 @@ function paint() {
   if (ask.id) emphasize(ask.id, true);
   updateControls();
 }
+// In sentence mode a finger moving up or down steps through sentences instead of
+// scrolling. Pages without text, and a pinched-in screen, still need to be panned.
+function syncLineSwipe() {
+  $("viewport").classList.toggle('line-swipe', state.ready && state.mode === 'sentence'
+    && Boolean(state.pages[state.current]?.wordIds.length) && (window.visualViewport?.scale ?? 1) < 1.01);
+}
+window.visualViewport?.addEventListener('resize', syncLineSwipe);
 function updatePosition() {
   const word = state.words[state.index];
   $("position").textContent = `Page ${state.current + 1} of ${state.pages.length}`;
@@ -598,6 +605,7 @@ function updatePosition() {
     button.classList.toggle('active', active);
     button.setAttribute('aria-current', active ? 'page' : 'false');
   }
+  syncLineSwipe();
   status(state.pending && phone.matches
     ? `Tap the last word, then ${state.pending.type === 'highlight' ? '▰' : 'U'} again`
     : state.pending
@@ -606,11 +614,8 @@ function updatePosition() {
       ? `${state.mode === 'word' ? 'Word' : 'Sentence'} focus · ${word.text.slice(0, 65)} · Arrow keys to move`
       : 'No selectable text on this page · use the page controls to continue.');
 }
-function keepVisible() {
-  if (!state.words.length || !state.pages[state.current]?.wordIds.length) return;
-  const viewport = $("viewport"),
-    viewBox = viewport.getBoundingClientRect();
-  const visibleTop = viewBox.top;
+/** Screen boxes of the focused word or sentence, on the current page only. */
+function focusBoxes() {
   const [start, end] = focusRange(state.index, state.mode, state.sentences);
   const boxes = [];
   for (let i = start; i <= end; i++) {
@@ -626,6 +631,14 @@ function keepVisible() {
         right: pageBox.left + (r.x + r.w) * page.width * page.scale,
       });
   }
+  return boxes;
+}
+function keepVisible() {
+  if (!state.words.length || !state.pages[state.current]?.wordIds.length) return;
+  const viewport = $("viewport"),
+    viewBox = viewport.getBoundingClientRect();
+  const visibleTop = viewBox.top;
+  const boxes = focusBoxes();
   if (!boxes.length) return;
   const top = Math.min(...boxes.map((b) => b.top)),
     bottom = Math.max(...boxes.map((b) => b.bottom));
@@ -663,6 +676,18 @@ function setIndex(index, scroll = true) {
   updatePosition();
   if (scroll) keepVisible();
   save();
+}
+/** One step of the arrow keys, or of a vertical swipe. */
+function moveFocus(direction, vertical) {
+  if (!state.pages[state.current]?.wordIds.length) {
+    void navigatePage(state.current + direction);
+    return;
+  }
+  const next = state.mode === "word" && vertical
+    ? verticalIndex(state.words, state.index, direction)
+    : nextIndex(state.index, direction, state.mode, state.sentences, state.words.length);
+  if (next === state.index) void navigatePage(state.current + direction, { lastWord: direction < 0 });
+  else setIndex(next);
 }
 function setMode(mode) {
   state.mode = mode;
@@ -2171,7 +2196,10 @@ $("pages").addEventListener('pointerdown', e => {
     getSelection().removeAllRanges();
     syncSelecting();
   }
-  if (edge) {
+  if (edge && e.pointerType === 'touch' && e.isPrimary && lineSwipes() && !state.navigating) {
+    // Wait for a direction: up or down is a sentence, sideways or a tap turns the page.
+    pendingDrag = { event: e, direction: Number(edge.dataset.turnDirection), originY, edge: true };
+  } else if (edge) {
     beginDrag(e, Number(edge.dataset.turnDirection), originY);
   } else if (selectingText(e)) {
     // The drag belongs to the text selection.
@@ -2186,6 +2214,39 @@ $("pages").addEventListener('pointerdown', e => {
       : leaf.classList.contains('left-page') ? -1 : 1, originY, single);
   }
 });
+const LINE_SWIPE = 30; // Pixels of travel for one step; each swipe moves one sentence.
+let lineSwipe = null;
+const lineSwipes = () => $("viewport").classList.contains('line-swipe') && !$("pages").classList.contains('selecting-text');
+$("viewport").addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  // A second finger makes it a pinch.
+  lineSwipe = e.isPrimary && lineSwipes() && !state.navigating ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+});
+window.addEventListener('pointermove', e => {
+  if (!lineSwipe || e.pointerId !== lineSwipe.id) return;
+  const dx = e.clientX - lineSwipe.x, dy = e.clientY - lineSwipe.y;
+  if (drag || (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy))) lineSwipe = null;
+  else if (Math.abs(dy) >= LINE_SWIPE) {
+    lineSwipe = null;
+    swipeSentence(dy < 0 ? 1 : -1);
+  }
+});
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => {
+  if (e.pointerId === lineSwipe?.id) lineSwipe = null;
+});
+function swipeSentence(direction) {
+  if (!state.ready || state.navigating) return;
+  // A sentence taller than the screen is read to its end before moving on.
+  const viewport = $("viewport"), view = viewport.getBoundingClientRect(), boxes = focusBoxes();
+  const top = Math.min(...boxes.map(b => b.top)), bottom = Math.max(...boxes.map(b => b.bottom));
+  if (bottom - top > viewport.clientHeight - 16) {
+    const hidden = direction > 0 ? bottom - view.top - viewport.clientHeight : view.top - top;
+    const before = viewport.scrollTop;
+    if (hidden > 1) viewport.scrollTop += direction * Math.min(hidden + 16, viewport.clientHeight * .8);
+    if (Math.abs(viewport.scrollTop - before) > 1) return;
+  }
+  moveFocus(direction, true);
+}
 // A still hold lifts the nearest side. In One side a drag names its own direction.
 function queueDrag(event, direction, originY, eitherWay) {
   pendingDrag = { event, direction, originY, eitherWay, timer: setTimeout(() => {
@@ -2222,7 +2283,10 @@ window.addEventListener('pointermove', e => {
   } else if (Math.abs(dy) > 8) cancelPendingDrag();
 });
 for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => {
-  if (pendingDrag?.event.pointerId === e.pointerId) cancelPendingDrag();
+  if (pendingDrag?.event.pointerId !== e.pointerId) return;
+  const { edge, direction } = pendingDrag;
+  cancelPendingDrag();
+  if (edge && type === 'pointerup') void navigatePage(pageTarget(direction));
 });
 window.addEventListener('blur', () => {
   cancelPendingDrag();
@@ -2289,6 +2353,7 @@ async function releaseDocument() {
   autoSince = 0;
   const generation = ++state.generation;
   state.ready = false;
+  syncLineSwipe();
   resetSearch();
   cancelPendingDrag();
   if (drag) { drag.commit = false; drag.release(); drag = null; }
@@ -2601,22 +2666,7 @@ document.addEventListener("keydown", (e) => {
   ) {
     e.preventDefault();
     const direction = ["arrowleft", "arrowup"].includes(key) ? -1 : 1;
-    if (!state.pages[state.current]?.wordIds.length) {
-      void navigatePage(state.current + direction);
-      return;
-    }
-    const next =
-      state.mode === "word" && ["arrowup", "arrowdown"].includes(key)
-        ? verticalIndex(state.words, state.index, direction)
-        : nextIndex(
-            state.index,
-            direction,
-            state.mode,
-            state.sentences,
-            state.words.length,
-          );
-    if (next === state.index) void navigatePage(state.current + direction, { lastWord: direction < 0 });
-    else setIndex(next);
+    moveFocus(direction, ["arrowup", "arrowdown"].includes(key));
   }
 });
 const draggingImages = transfer => {
