@@ -1,7 +1,7 @@
 import { createViewer } from './image-viewer.js';
 
 /** The question panel: one question, its written answer and its images, beside the page. */
-export function createAskPanel({ find, list, edit, remove, goTo, images, documentKey, onLayout, toast }) {
+export function createAskPanel({ find, list, edit, remove, goTo, images, documentKey, onLayout, toast, assistant }) {
   const $ = id => document.getElementById(id);
   const panel = $('askPanel'), dialog = $('imageDialog');
   let id = null, shown = 0, loading = 0, adding = 0;
@@ -68,7 +68,7 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
   }
   function open(next, focus = null) {
     const opening = !id, changed = id !== next;
-    if (changed) flush();
+    if (changed) { flush(); assistant?.stop(true); }
     id = next;
     panel.hidden = $('askResize').hidden = false;
     if (changed) {
@@ -85,6 +85,7 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
   function close() {
     if (!id) return;
     flush();
+    assistant?.stop(true);
     if (dialog.open) dialog.close();
     id = null;
     loading++;
@@ -110,6 +111,16 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     $(field).addEventListener('change', store);
     $(field).addEventListener('blur', () => { store(); edit(null); });
   }
+  assistant?.attach({
+    mark() { flush(); return current(); },
+    /** Adds below anything already written, as one undoable change. */
+    answer(target, text) {
+      if (id !== target) return;
+      const written = $('askAnswer').value.trimEnd(), answer = written ? `${written}\n\n${text}` : text;
+      $('askAnswer').value = answer;
+      edit(target, { answer });
+    },
+  });
   async function addFiles(files) {
     const target = id, wanted = [...files].filter(file => file.type.startsWith('image/'));
     if (!target || !wanted.length) return false;
