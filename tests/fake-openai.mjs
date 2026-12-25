@@ -4,7 +4,7 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 20
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 export function fakeOpenAI() {
   const fake = { requests: [], email: 'reader@example.com', sub: 'user-1', claims: {}, scope: null, expires: 3600, refreshError: null, refreshes: 0, codes: new Map(),
-    events: [{ type: 'response.output_text.delta', delta: 'It bounds ' }, { type: 'response.output_text.delta', delta: 'the value.' }, { type: 'response.completed' }] };
+    events: [{ type: 'response.output_text.delta', delta: 'It bounds ' }, { type: 'response.output_text.delta', delta: 'the value.' }, { type: 'response.completed', response: { usage: { input_tokens: 1200, output_tokens: 34, total_tokens: 1234 } } }] };
   fake.keys = [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256' }];
   fake.idToken = claims => { const head = `${encode({ alg: 'RS256', kid: 'k1' })}.${encode(claims)}`;
     return `${head}.${sign('RSA-SHA256', Buffer.from(head), privateKey).toString('base64url')}`; };

@@ -56,7 +56,7 @@ export async function connectLibrary() {
       login: account => post('chatgpt/login', { account }),
       cancel: () => post('chatgpt/cancel'),
       logout: () => post('chatgpt/logout'),
-      /** Calls onText with each piece of the answer; resolves once it is complete. */
+      /** Calls onText with each piece of the answer; resolves with its token count, if known, once complete. */
       async ask(request, { signal, onText }) {
         const response = await call('chatgpt/ask', { method: 'POST', body: JSON.stringify(request), signal });
         const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -69,7 +69,7 @@ export async function connectLibrary() {
           for (const line of lines) {
             const event = JSON.parse(line);
             if (event.error) throw new LibraryError(502, event.error);
-            if (event.done) return;
+            if (event.done) return event.tokens ?? null;
             onText(event.text);
           }
         }

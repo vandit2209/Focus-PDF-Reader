@@ -4,15 +4,22 @@ A plain HTML, CSS, and JavaScript PDF reader. No framework, account, upload serv
 
 ## Run
 
-From this folder:
+You need [Node.js](https://nodejs.org) 22 or newer. There is nothing else to install: every library Margin uses is included.
 
 ```sh
+git clone https://github.com/vandit2209/Focus-PDF-Reader.git
+cd Focus-PDF-Reader
 npm start
 ```
 
-Open **http://127.0.0.1:4173** in a recent browser. Node.js 22 or newer is recommended. On macOS, you can also double-click **Start Reader.command**. The included server listens only on your own computer.
+Then open **http://127.0.0.1:4173** in a recent browser. To stop Margin, press Control + C in the terminal.
 
-Use the local server rather than double-clicking `index.html`: browsers restrict JavaScript modules and PDF workers on `file://` URLs. You do not need to install dependencies just to run the included app.
+- **Without Git:** choose **Code → Download ZIP** on the GitHub page, unzip it, open a terminal in that folder and run `npm start`.
+- **On macOS** you can double-click **Start Reader.command** instead; macOS may ask you to approve it the first time.
+- **On Windows and Linux** (not tested yet) the system file dialog and the matching of dropped files are unavailable, so files are opened and saved through the browser.
+- **“Margin is already running”** means another terminal has it open. Use that one, or stop it first.
+
+The included server listens only on your own computer. Use it rather than double-clicking `index.html`: browsers restrict JavaScript modules and PDF workers on `file://` URLs. `npm ci` is needed only to run the tests or update the bundled libraries.
 
 ## Read and mark
 
@@ -60,9 +67,11 @@ Margin's local server (`npm start`) gives the page access to real files, so noth
 
 With the local server running, the question panel offers **Continue with ChatGPT**. It uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source, locally run apps (a preview), so answers count toward your own ChatGPT plan and no API key is needed. **Ask ChatGPT** adds its answer below anything already written; **Stop** keeps what has arrived.
 
-- Each request sends OpenAI the question, the marked sentence, the document name and the text of the pages around it. Nothing is sent until you ask; images and the PDF file never are.
+Answers, yours or ChatGPT's, are shown formatted: headings, tables, LaTeX maths, highlighted code, Mermaid diagrams, SVG drawings and small interactive demos. **Edit** shows the text behind them, which is what the PDF stores, so other apps show that text. Answers are treated as untrusted: HTML is shown as text, web images become links, and a demo runs only when you press **Run**, in a sandboxed frame without network access.
+
+- Each request sends OpenAI the question, the marked sentence, the document name and the text of the pages around it. **This page only** sends just the marked page, which uses less of your plan. Nothing is sent until you ask; images and the PDF file never are.
 - Sign-in tokens are kept in `chatgpt.json` in Margin's folder, readable only by your user account, and are never given to the page. **Sign out** revokes and deletes them.
-- Usage and limits: [ChatGPT settings](https://chatgpt.com/settings/usage).
+- The panel counts the questions and tokens Margin used today, in this browser only. **Manage usage** opens [ChatGPT settings](https://chatgpt.com/settings/usage) in a small window for your plan's actual limits, which OpenAI does not share with apps.
 
 It is not available on the published website, which has no local server.
 
@@ -102,6 +111,7 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `dist/pdf-marks.js`: marks to and from PDF annotations (pdf-lib, loaded only when needed).
 - `dist/marker-layout.js`: badge placement beside a sentence.
 - `dist/ask-panel.js`, `dist/image-viewer.js`, `dist/pan-zoom.js`, `dist/image-store.js`: question panel, image viewing and storage.
+- `dist/rich-text.js`: formatted answers and their safety rules.
 - `dist/search.js`: text normalization, matching, and mapping back to PDF text.
 - `dist/page-window.js`: bounded cache neighborhoods and document-position ordering.
 - `dist/book-turn.js`: curved paper mesh, PDF/annotation textures, soft shadows, software fallback, and drag/settle lifecycle.
@@ -143,4 +153,4 @@ Keep the core library, worker, fonts, character maps, and WASM assets from the s
 
 Margin is released under the [MIT License](LICENSE).
 
-Bundled third-party software in `dist/vendor` keeps its own licenses, included there: PDF.js (Apache-2.0) with its character maps, fonts and WASM modules, and pdf-lib (MIT). Keep those files when redistributing `dist`.
+Bundled third-party software in `dist/vendor` keeps its own licenses, included there: PDF.js (Apache-2.0) with its character maps, fonts and WASM modules, pdf-lib, marked, KaTeX and Mermaid (MIT), highlight.js (BSD-3-Clause), and DOMPurify (Apache-2.0 or MPL-2.0). Keep those files when redistributing `dist`.

@@ -1,10 +1,11 @@
 import { createViewer } from './image-viewer.js';
+import { renderRich } from './rich-text.js';
 
 /** The question panel: one question, its written answer and its images, beside the page. */
 export function createAskPanel({ find, list, edit, remove, goTo, images, documentKey, onLayout, toast, assistant }) {
   const $ = id => document.getElementById(id);
   const panel = $('askPanel'), dialog = $('imageDialog');
-  let id = null, shown = 0, loading = 0, adding = 0;
+  let id = null, editing = false, viewed = null, shown = 0, loading = 0, adding = 0;
   const zoomText = scale => `${Math.round(scale * 100)}%`;
   const viewer = createViewer($('answerViewer'), scale => { $('viewerZoom').textContent = zoomText(scale); });
   const large = createViewer($('largeViewer'), scale => { $('largeZoom').textContent = zoomText(scale); });
@@ -52,6 +53,17 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     }));
     void showImage();
   }
+  /** An answer is read formatted and written as text; an empty one is ready to write. */
+  function showAnswer() {
+    const text = $('askAnswer').value;
+    if (!text.trim()) editing = true;
+    $('askAnswer').hidden = !editing;
+    $('answerView').hidden = editing;
+    $('answerEdit').hidden = !text.trim();
+    $('answerEdit').textContent = editing ? 'Show formatted' : 'Edit';
+    if (editing) { viewed = null; $('answerView').replaceChildren(); }
+    else if (viewed !== text) { viewed = text; void renderRich($('answerView'), text); }
+  }
   /** Reflect the mark without disturbing a field being typed in. */
   function sync() {
     const mark = current();
@@ -64,6 +76,7 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     $('askAnswered').checked = Boolean(mark.answered);
     for (const [field, key] of [['askQuestion', 'note'], ['askAnswer', 'answer']])
       if (document.activeElement !== $(field) && $(field).value !== (mark[key] || '')) $(field).value = mark[key] || '';
+    showAnswer();
     renderThumbs();
   }
   function open(next, focus = null) {
@@ -77,10 +90,12 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
       $('askQuestion').value = mark?.note || '';
       $('askAnswer').value = mark?.answer || '';
       panel.scrollTop = 0;
+      editing = false;
+      viewed = null;
     }
     sync();
-    if (opening) onLayout();
-    if (focus) $(focus === 'answer' ? 'askAnswer' : 'askQuestion').focus({ preventScroll: true });
+    if (opening) { fitWidth(); onLayout(); }
+    if (focus) $(focus !== 'answer' ? 'askQuestion' : editing ? 'askAnswer' : 'answerView').focus({ preventScroll: true });
   }
   function close() {
     if (!id) return;
@@ -107,7 +122,7 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
       // One undo step per visit to a field, however many pauses there were while typing.
       if (mark && $(field).value !== (mark[key] || '')) edit(id, { [key]: $(field).value || undefined }, `${key}:${id}`);
     };
-    $(field).addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(store, 500); });
+    $(field).addEventListener('input', () => { if (key === 'answer') $('answerEdit').hidden = !$(field).value.trim(); clearTimeout(timer); timer = setTimeout(store, 500); });
     $(field).addEventListener('change', store);
     $(field).addEventListener('blur', () => { store(); edit(null); });
   }
@@ -118,7 +133,9 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
       if (id !== target) return;
       const written = $('askAnswer').value.trimEnd(), answer = written ? `${written}\n\n${text}` : text;
       $('askAnswer').value = answer;
+      editing = false;
       edit(target, { answer });
+      showAnswer();
     },
   });
   async function addFiles(files) {
@@ -154,6 +171,12 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     shown = (shown + direction + count) % count;
     void showImage();
   }
+  $('answerEdit').onclick = () => {
+    flush();
+    editing = !editing;
+    showAnswer();
+    if (editing) $('askAnswer').focus({ preventScroll: true });
+  };
   $('askClose').onclick = () => { close(); $('viewport').focus({ preventScroll: true }); };
   $('askPrevious').onclick = () => step(-1);
   $('askNext').onclick = () => step(1);
@@ -194,19 +217,20 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
   const bounds = () => [300, Math.max(300, Math.min(1100, $('reader').clientWidth * .62))];
   let width = 400;
   try { width = Number(localStorage.getItem('margin:ask-width')) || 400; } catch {}
-  function setWidth(value) {
-    const [least, most] = bounds();
-    width = Math.round(Math.max(least, Math.min(most, value)));
-    panel.style.width = `${width}px`;
-    $('askResize').setAttribute('aria-valuenow', width);
+  /** Shows the chosen width as far as the window allows, without forgetting it. */
+  function fitWidth() {
+    const [least, most] = bounds(), fitted = Math.round(Math.max(least, Math.min(most, width)));
+    panel.style.width = `${fitted}px`;
+    $('askResize').setAttribute('aria-valuenow', fitted);
+    return fitted;
   }
-  setWidth(width);
+  function setWidth(value) { width = value; width = fitWidth(); }
   function keepWidth() { try { localStorage.setItem('margin:ask-width', width); } catch {} onLayout(); }
   let sizing = null, frame = 0;
   $('askResize').addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     e.preventDefault();
-    sizing = { x: e.clientX, width };
+    sizing = { x: e.clientX, width: fitWidth() };
     $('askResize').setPointerCapture(e.pointerId);
   });
   $('askResize').addEventListener('pointermove', e => {
@@ -221,9 +245,9 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     if (!move) return;
     e.preventDefault();
     e.stopPropagation();
-    setWidth(width + move);
+    setWidth(fitWidth() + move);
     keepWidth();
   });
-  window.addEventListener('resize', () => setWidth(width));
+  window.addEventListener('resize', fitWidth);
   return { open, close, sync, flush, addFiles, get id() { return id; } };
 }

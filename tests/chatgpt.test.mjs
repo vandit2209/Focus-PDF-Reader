@@ -79,7 +79,7 @@ test('questions stream back, using only fields the preview accepts', async t => 
   const s = await setup(t);
   await s.signIn();
   assert.deepEqual(await (await s.call('models')).json(), [{ id: 'big', name: 'Big model' }, { id: 'small', name: 'Small model' }]);
-  assert.deepEqual(await lines(await s.call('ask', question)), [{ text: 'It bounds ' }, { text: 'the value.' }, { done: true }]);
+  assert.deepEqual(await lines(await s.call('ask', question)), [{ text: 'It bounds ' }, { text: 'the value.' }, { done: true, tokens: { sent: 1200, answer: 34, total: 1234 } }]);
   const { body, headers } = s.fake.requests.at(-1);
   assert.equal(headers.Authorization, 'Bearer access-0');
   assert.deepEqual(Object.keys(body).sort(), ['input', 'instructions', 'model', 'store', 'stream']);

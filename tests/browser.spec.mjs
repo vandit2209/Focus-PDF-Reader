@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
+import { PDFDocument, PDFName } from "pdf-lib";
 import path from "node:path";
 import { existsSync } from "node:fs";
 const url = "http://127.0.0.1:4273";
@@ -282,4 +284,31 @@ test("sentence math highlights fill complete equations but separate their lines"
     ).toBeTruthy();
   }
   await page.screenshot({ path: "tests/continuous-math.png", fullPage: true });
+});
+
+test("an underline runs unbroken along each line, on screen and in the saved PDF", async ({ page }) => {
+  await page.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
+  await page.goto("http://127.0.0.1:4273");
+  await page.locator("#fileInput").setInputFiles("dist/sample.pdf");
+  await expect(page.locator(".current-page[data-loaded=true]")).toBeVisible();
+  await page.locator("#sentenceMode").click();
+  await page.locator(".current-page .textLayer span").filter({ hasText: "Give it a little space" }).first().click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+u");
+  // The preview is joined too.
+  const rows = selector => page.locator(selector).evaluateAll(nodes => nodes.map(n => { const b = n.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.width)]; }));
+  const preview = await rows(".mark.preview.underline");
+  await page.keyboard.press("Control+u");
+  const lines = await rows(".mark.saved.underline");
+  expect(lines).toEqual(preview);
+  expect(lines.length).toBe(2); // This sentence wraps once.
+  expect(Math.abs(lines[0][0] - lines[1][0])).toBeGreaterThan(8);
+  const sentence = await rows(".mark.focus");
+  expect(lines.map(l => l[1])).toEqual(sentence.map(l => l[1]));
+  await page.screenshot({ path: "tests/underline.png" });
+  const [saved] = await Promise.all([page.waitForEvent("download"), page.locator("#saveButton").click()]);
+  const pdf = await PDFDocument.load(await readFile(await saved.path()));
+  const marks = pdf.getPage(0).node.Annots().asArray().map(ref => pdf.context.lookup(ref)).filter(a => String(a.get(PDFName.of("Subtype"))) === "/Underline");
+  expect(marks).toHaveLength(1);
+  expect(marks[0].lookup(PDFName.of("QuadPoints")).size()).toBe(2 * 8); // Four corners for each of the two lines.
 });

@@ -1,12 +1,31 @@
+import { renderRich } from './rich-text.js';
+
 /** "Ask ChatGPT" in the question panel. Sign-in and tokens live in the local server
  * (scripts/chatgpt.mjs); without it, as on the website, this stays hidden. */
 export function createAssistant({ ready, context, toast }) {
   const $ = id => document.getElementById(id);
-  let service = null, status = null, panel = null, running = null, poll = 0, modelsFor = null;
+  let service = null, status = null, panel = null, running = null, poll = 0, modelsFor = null, lastTokens = null;
   const remember = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const say = text => { $('aiMessage').textContent = text; };
 
+  // ---- What Margin itself has used today; the plan's own limits are only on OpenAI's page.
+  const today = () => new Date().toLocaleDateString('en-CA');
+  function used() {
+    try { const saved = JSON.parse(recall('margin:chatgpt-usage')); if (saved?.day === today()) return saved; } catch {}
+    return { day: today(), questions: 0, tokens: 0 };
+  }
+  const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+  function showUsage(last) {
+    const { questions, tokens } = used();
+    $('aiUsage').hidden = !questions;
+    $('aiUsage').textContent = `${last ? `This answer: ${count(last.total, 'token')} (${last.sent.toLocaleString()} sent) · ` : ''}Margin today: ${count(questions, 'question')}, ${count(tokens, 'token')}`;
+  }
+  function addUsage(tokens) {
+    const now = used();
+    remember('margin:chatgpt-usage', JSON.stringify({ day: now.day, questions: now.questions + 1, tokens: now.tokens + (tokens?.total || 0) }));
+    showUsage(tokens);
+  }
   function button(label, account) {
     const node = document.createElement('button');
     node.className = 'button';
@@ -17,6 +36,7 @@ export function createAssistant({ ready, context, toast }) {
   function render() {
     const usable = status.signedIn && status.planEnabled;
     $('aiPanel').hidden = false;
+    if (!running) showUsage(lastTokens);
     $('aiPending').hidden = !status.pending;
     $('aiSignedIn').hidden = status.pending || !usable;
     $('aiSignedOut').hidden = status.pending || usable;
@@ -77,17 +97,24 @@ export function createAssistant({ ready, context, toast }) {
     $('aiAsk').textContent = 'Stop';
     let failure = null;
     try {
-      const request = { ...await context(mark), question: mark.note, model: $('aiModel').value };
-      if (!run.controller.signal.aborted) await service.ask(request, { signal: run.controller.signal, onText(text) {
+      const request = { ...await context(mark, !$('aiPageOnly').checked), question: mark.note, model: $('aiModel').value };
+      if (!run.controller.signal.aborted) lastTokens = await service.ask(request, { signal: run.controller.signal, onText(text) {
         if (run.discard) return;
-        const following = draft.scrollHeight - draft.scrollTop - draft.clientHeight < 30;
-        draft.textContent = run.text += text;
-        if (following) draft.scrollTop = draft.scrollHeight;
+        run.text += text;
+        run.paint ||= setTimeout(async () => {
+          const following = draft.scrollHeight - draft.scrollTop - draft.clientHeight < 30;
+          await renderRich(draft, run.text, { done: false });
+          run.paint = 0;
+          if (following) draft.scrollTop = draft.scrollHeight;
+        }, 120);
       } });
+      if (!run.controller.signal.aborted) addUsage(lastTokens);
     } catch (error) { failure = run.controller.signal.aborted ? null : error; }
+    clearTimeout(run.paint);
     if (running === run) {
       running = null;
       draft.hidden = true;
+      draft.richTurn = (draft.richTurn || 0) + 1; // Drops a late repaint.
       draft.textContent = '';
       $('aiAsk').textContent = 'Ask ChatGPT';
     }
@@ -111,6 +138,14 @@ export function createAssistant({ ready, context, toast }) {
   }
   $('aiAsk').onclick = () => void askNow();
   $('aiModel').onchange = e => remember('margin:chatgpt-model', e.target.value);
+  $('aiPageOnly').checked = recall('margin:chatgpt-page-only') === '1';
+  $('aiPageOnly').onchange = e => remember('margin:chatgpt-page-only', e.target.checked ? '1' : '0');
+  $('aiManage').onclick = e => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return; // The reader asked for a tab or window of their own.
+    e.preventDefault();
+    const width = 520, height = Math.min(760, screen.availHeight);
+    window.open(e.currentTarget.href, '_blank', `popup,noopener,noreferrer,width=${width},height=${height},left=${Math.max(0, screenX + outerWidth - width)},top=${screenY + 60}`);
+  };
   $('aiCancel').onclick = () => service.cancel().then(refresh).catch(error => say(error.message));
   $('aiSwitch').onclick = () => signIn();
   $('aiSignOut').onclick = async () => {

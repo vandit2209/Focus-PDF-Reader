@@ -15,6 +15,7 @@ import { placeMarker } from "./marker-layout.js";
 import { createImageStore, IMAGE_TYPES } from "./image-store.js";
 import { createAskPanel } from "./ask-panel.js";
 import { createAssistant } from "./assistant.js";
+import { plainText } from "./rich-text.js";
 import { buildIndex, findAll, matchParts, snippet, normalizeQuery } from "./search.js";
 pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.mjs";
 const $ = (id) => document.getElementById(id);
@@ -477,8 +478,8 @@ function layoutPages() {
   scheduleRefine();
 }
 function drawRange(start, end, type, color, extra, mark = null) {
-  const continuous =
-    type === "highlight" || (type === "focus" && state.mode === "sentence");
+  // One band or line per row of text; only the word pointer hugs single words.
+  const continuous = type !== "focus" || state.mode === "sentence";
   const rects = continuous
     ? highlightRects(state.words, start, end, state.pages)
     : state.words
@@ -795,17 +796,17 @@ function emphasizeOnly(id) {
 }
 // ---- Questions: a panel beside the page, with a written answer and images
 const images = createImageStore({ newId, library: () => libraryReady, onMemoryOnly: () => toast('This browser will not keep images. Save into the PDF to keep them.') });
-/** Text of the marked pages and their neighbours, for a question about them. */
-async function pagesAround(mark) {
-  const first = Math.max(0, mark.start.page - 1), pages = [];
-  for (let i = first; i < Math.min(state.pages.length, first + 3); i++) {
+/** Text of the marked page and its neighbours, or of the marked page alone. */
+async function pagesAround(mark, near) {
+  const first = Math.max(0, mark.start.page - (near ? 1 : 0)), last = near ? first + 2 : Math.min(mark.end.page, first + 2), pages = [];
+  for (let i = first; i <= Math.min(state.pages.length - 1, last); i++) {
     const { items } = await pageIndex(i);
     pages.push({ number: i + 1, text: items.map(({ str, hasEOL }) => str + (hasEOL ? '\n' : '')).join('') });
   }
   return pages;
 }
 const assistant = createAssistant({ toast, ready: libraryReady.then(found => found?.chatgpt ?? null),
-  context: async mark => ({ title: $("fileName").textContent, sentence: mark.text, pages: await pagesAround(mark) }) });
+  context: async (mark, near) => ({ title: $("fileName").textContent, sentence: mark.text, pages: await pagesAround(mark, near) }) });
 const ask = createAskPanel({
   images, toast, assistant,
   find: id => state.marks.find(m => m.id === id && m.question),
@@ -964,7 +965,7 @@ function renderMarks() {
     if (mark.answer || count) {
       const answer = document.createElement('span');
       answer.className = 'entry-answer';
-      answer.textContent = [mark.answer, count && `${count} ${count === 1 ? 'image' : 'images'}`].filter(Boolean).join(' · ');
+      answer.textContent = [mark.answer && plainText(mark.answer), count && `${count} ${count === 1 ? 'image' : 'images'}`].filter(Boolean).join(' · ');
       button.append(answer);
     }
     button.classList.toggle('answered', Boolean(mark.answered));
@@ -1190,8 +1191,7 @@ async function resolveMarks(generation) {
       words.push(...p.words.filter(w => comparePosition(positionOf(w), mark.start) >= 0 && comparePosition(positionOf(w), mark.end) <= 0));
     }
     mark.text ||= words.map(w => w.text).join(' ').slice(0, 4000) || undefined;
-    const rects = mark.type === 'highlight' ? highlightRects(words, 0, words.length - 1, sizes)
-      : words.flatMap(w => w.rects.map(r => ({ page: w.page, ...r })));
+    const rects = highlightRects(words, 0, words.length - 1, sizes);
     const areas = [];
     for (const r of rects) {
       let area = areas.find(a => a.page === r.page);
@@ -1434,7 +1434,7 @@ async function exportNotes() {
       const title = `Question${mark.answered ? ' (answered)' : ''}:`;
       if (mark.question) add(() => `**${title}** ${mark.note || ''}`, () => block('p', mark.note || '', `<strong>${title}</strong> `));
       else if (mark.note) add(() => mark.note, () => block('p', mark.note));
-      if (mark.answer) add(() => `**Answer:** ${mark.answer}`, () => block('p', mark.answer, '<strong>Answer:</strong> '));
+      if (mark.answer) add(() => `**Answer:**${/\n/.test(mark.answer) ? '\n\n' : ' '}${mark.answer}`, () => block('p', mark.answer, '<strong>Answer:</strong> '));
       for (const picture of mark.images || []) {
         const blob = await images.get(picture.id);
         if (!blob) continue;
