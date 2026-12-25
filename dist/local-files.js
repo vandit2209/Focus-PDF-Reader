@@ -13,12 +13,12 @@ export async function connectLibrary() {
     if (typeof session.token !== 'string') throw Error('No library');
   }
   try { await connect(); } catch { return null; }
-  async function call(path, { method = 'GET', headers = {}, body, keepalive = false } = {}, retried = false) {
+  async function call(path, { method = 'GET', headers = {}, body, keepalive = false, signal } = {}, retried = false) {
     let response;
     try {
-      response = await fetch(`./api/${path}`, { method, body, keepalive, cache: 'no-store', headers: { ...headers, 'X-Margin-Token': session.token } });
+      response = await fetch(`./api/${path}`, { method, body, keepalive, signal, cache: 'no-store', headers: { ...headers, 'X-Margin-Token': session.token } });
     } catch { throw new LibraryError(0, 'Margin’s local server is not running'); }
-    if (response.status === 401 && !retried) { await connect(); return call(path, { method, headers, body, keepalive }, true); } // Server restarted.
+    if (response.status === 401 && !retried) { await connect(); return call(path, { method, headers, body, keepalive, signal }, true); } // Server restarted.
     if (!response.ok) throw new LibraryError(response.status, (await response.json().catch(() => ({}))).error || 'The request failed');
     return response;
   }
@@ -49,5 +49,32 @@ export async function connectLibrary() {
     putState: (key, text, keepalive) => call(`state/${key}`, { method: 'PUT', body: text, keepalive: keepalive && text.length < 60000 }),
     putImage: (id, blob) => call(`images/${id}`, { method: 'PUT', body: blob }),
     getImage: async id => (await call(`images/${id}`)).blob(),
+    /** Questions answered with the reader's own ChatGPT plan; null when the server has no support. */
+    chatgpt: session.chatgpt ? {
+      status: () => json('chatgpt/status'),
+      models: () => json('chatgpt/models'),
+      login: account => post('chatgpt/login', { account }),
+      cancel: () => post('chatgpt/cancel'),
+      logout: () => post('chatgpt/logout'),
+      /** Calls onText with each piece of the answer; resolves once it is complete. */
+      async ask(request, { signal, onText }) {
+        const response = await call('chatgpt/ask', { method: 'POST', body: JSON.stringify(request), signal });
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        for (let buffer = '', done = false; !done;) {
+          const chunk = await reader.read();
+          done = chunk.done;
+          buffer += decoder.decode(chunk.value, { stream: !done });
+          const lines = buffer.split('\n');
+          buffer = lines.pop();
+          for (const line of lines) {
+            const event = JSON.parse(line);
+            if (event.error) throw new LibraryError(502, event.error);
+            if (event.done) return;
+            onText(event.text);
+          }
+        }
+        throw new LibraryError(0, 'The answer was interrupted');
+      },
+    } : null,
   };
 }

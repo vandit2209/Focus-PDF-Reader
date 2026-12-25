@@ -14,6 +14,7 @@ import { marksJob } from "./marks-client.js";
 import { placeMarker } from "./marker-layout.js";
 import { createImageStore, IMAGE_TYPES } from "./image-store.js";
 import { createAskPanel } from "./ask-panel.js";
+import { createAssistant } from "./assistant.js";
 import { buildIndex, findAll, matchParts, snippet, normalizeQuery } from "./search.js";
 pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.mjs";
 const $ = (id) => document.getElementById(id);
@@ -794,8 +795,19 @@ function emphasizeOnly(id) {
 }
 // ---- Questions: a panel beside the page, with a written answer and images
 const images = createImageStore({ newId, library: () => libraryReady, onMemoryOnly: () => toast('This browser will not keep images. Save into the PDF to keep them.') });
+/** Text of the marked pages and their neighbours, for a question about them. */
+async function pagesAround(mark) {
+  const first = Math.max(0, mark.start.page - 1), pages = [];
+  for (let i = first; i < Math.min(state.pages.length, first + 3); i++) {
+    const { items } = await pageIndex(i);
+    pages.push({ number: i + 1, text: items.map(({ str, hasEOL }) => str + (hasEOL ? '\n' : '')).join('') });
+  }
+  return pages;
+}
+const assistant = createAssistant({ toast, ready: libraryReady.then(found => found?.chatgpt ?? null),
+  context: async mark => ({ title: $("fileName").textContent, sentence: mark.text, pages: await pagesAround(mark) }) });
 const ask = createAskPanel({
-  images, toast,
+  images, toast, assistant,
   find: id => state.marks.find(m => m.id === id && m.question),
   documentKey: () => state.key,
   edit(id, after, merge) {

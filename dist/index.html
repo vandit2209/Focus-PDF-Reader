@@ -156,6 +156,31 @@
           <textarea id="askQuestion" rows="2" placeholder="What do you want to find out?"></textarea>
           <label for="askAnswer">Answer</label>
           <textarea id="askAnswer" rows="6" placeholder="Write an answer. Paste or drop images here too."></textarea>
+          <section id="aiPanel" class="ai-panel" aria-label="ChatGPT" hidden>
+            <div id="aiSignedOut">
+              <p>Use your ChatGPT plan to answer questions about this PDF.</p>
+              <div id="aiAccounts"></div>
+            </div>
+            <div id="aiPending" hidden>
+              <span>Finish signing in on the OpenAI tab…</span>
+              <button id="aiCancel" class="tool-button">Cancel</button>
+            </div>
+            <div id="aiSignedIn" hidden>
+              <div class="ai-row">
+                <button id="aiAsk" class="button">Ask ChatGPT</button>
+                <select id="aiModel" class="compact-select" aria-label="ChatGPT model"></select>
+              </div>
+              <div id="aiDraft" class="ai-draft" aria-live="off" hidden></div>
+              <p>Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></p>
+              <details>
+                <summary id="aiEmail"></summary>
+                <p>Asking sends your question, the marked sentence, the document name and the text of the pages around it to OpenAI. Images and the PDF file are not sent.</p>
+                <button id="aiSwitch" class="tool-button">Use another account</button>
+                <button id="aiSignOut" class="tool-button">Sign out</button>
+              </details>
+            </div>
+            <p id="aiMessage" class="ai-message" role="status"></p>
+          </section>
           <div class="ask-images">
             <div id="answerThumbs" aria-label="Answer images"></div>
             <button id="addImage" class="button">＋ Image</button>
@@ -232,6 +257,12 @@
         ><button id="largeClose" class="icon-button" aria-label="Close full screen image">×</button>
       </div>
       <div id="largeViewer" class="image-viewer" tabindex="0" aria-label="Image. Drag to move, scroll to zoom."></div>
+    </dialog>
+    <dialog id="aiWelcome" aria-labelledby="aiWelcomeTitle">
+      <h2 id="aiWelcomeTitle">You're using your ChatGPT plan</h2>
+      <p>Questions you send with <b>Ask ChatGPT</b> count toward your ChatGPT plan. You can review usage and set limits for Margin in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT settings</a>.</p>
+      <p>Each one sends your question, the marked sentence, the document name and the text of the pages around it to OpenAI. Nothing is sent until you ask.</p>
+      <form method="dialog"><button class="button">Got it</button></form>
     </dialog>
     <dialog id="recentsDialog" aria-labelledby="recentsTitle">
       <button id="closeRecents" class="icon-button close-dialog" aria-label="Close recent files">×</button>

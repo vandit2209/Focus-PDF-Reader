@@ -1,6 +1,6 @@
 # Margin — local PDF reader
 
-A plain HTML, CSS, and JavaScript PDF reader. No framework, account, upload service, or runtime internet connection is needed. PDF.js, fonts, character maps, and rendering assets are included locally in `dist/vendor`.
+A plain HTML, CSS, and JavaScript PDF reader. No framework, account, upload service, or runtime internet connection is needed; asking ChatGPT is optional and the only feature that goes online. PDF.js, fonts, character maps, and rendering assets are included locally in `dist/vendor`.
 
 ## Run
 
@@ -56,6 +56,16 @@ Margin's local server (`npm start`) gives the page access to real files, so noth
 
 **Recents** lists the last 10 documents with their locations. Without the local library Margin works as a plain website, described next.
 
+## Ask ChatGPT (optional)
+
+With the local server running, the question panel offers **Continue with ChatGPT**. It uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source, locally run apps (a preview), so answers count toward your own ChatGPT plan and no API key is needed. **Ask ChatGPT** adds its answer below anything already written; **Stop** keeps what has arrived.
+
+- Each request sends OpenAI the question, the marked sentence, the document name and the text of the pages around it. Nothing is sent until you ask; images and the PDF file never are.
+- Sign-in tokens are kept in `chatgpt.json` in Margin's folder, readable only by your user account, and are never given to the page. **Sign out** revokes and deletes them.
+- Usage and limits: [ChatGPT settings](https://chatgpt.com/settings/usage).
+
+It is not available on the published website, which has no local server.
+
 ## As a website
 
 Live at **https://vandit2209.github.io/Focus-PDF-Reader/**. Every push to `main` publishes `dist` there through [.github/workflows/pages.yml](.github/workflows/pages.yml) after the unit tests pass; it can also be run by hand from the Actions tab. (One-time setup: repository **Settings → Pages → Source: GitHub Actions**.)
@@ -100,6 +110,7 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `dist/highlight-geometry.js`: continuous line bands, baseline grouping, and math-script/fraction coverage.
 - `scripts/serve.mjs`, `scripts/server.mjs`: dependency-free local HTTP server.
 - `scripts/library.mjs`: file access, backups and on-disk records, with its safety rules.
+- `scripts/chatgpt.mjs`, `dist/assistant.js`: ChatGPT sign-in and requests, and their part of the question panel.
 - `dist/local-files.js`, `dist/marks-client.js`, `dist/marks-worker.js`: the page's side of saving.
 - `scripts/sample.mjs`: regenerates the built-in sample using pdf-lib.
 

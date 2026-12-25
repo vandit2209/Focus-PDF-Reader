@@ -41,7 +41,7 @@ async function spotlight(name) {
   return (await run("mdfind", [`kMDItemFSName == "${quoted}"`], 6000).catch(() => "")).split("\n").filter(Boolean);
 }
 
-export function createLibrary({ dataDir = defaultDataDir(), port, root, picker = macPicker(), find = spotlight } = {}) {
+export function createLibrary({ dataDir = defaultDataDir(), port, root, picker = macPicker(), find = spotlight, chatgpt = null } = {}) {
   const token = randomBytes(24).toString("hex");
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const at = (...parts) => join(dataDir, ...parts);
@@ -211,7 +211,8 @@ export function createLibrary({ dataDir = defaultDataDir(), port, root, picker =
     };
     guard(req, kind !== "session");
     if (parts.length > 2) throw new HttpError(404, "Not found");
-    if (kind === "session" && method === "GET") return json({ token, picker: Boolean(picker), folder: shown(dataDir) });
+    if (kind === "session" && method === "GET") return json({ token, picker: Boolean(picker), folder: shown(dataDir), chatgpt: Boolean(chatgpt) });
+    if (kind === "chatgpt" && chatgpt) return chatgpt.route(req, res, id, { json, body: () => jsonBody(req) });
     if (kind === "open" && method === "POST") {
       const path = await pick(p => p.open());
       return json(path ? await describe(await register(path)) : { cancelled: true });

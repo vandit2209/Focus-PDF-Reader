@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createLibrary } from "./library.mjs";
+import { createLibrary, defaultDataDir } from "./library.mjs";
+import { createChatGPT } from "./chatgpt.mjs";
 import { createServer } from "./server.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const port = Number(process.env.PORT || 4173), url = "http://127.0.0.1:" + port;
 // MARGIN_FILES=off serves the reader alone; MARGIN_DATA moves its folder.
+const dataDir = process.env.MARGIN_DATA ? resolve(process.env.MARGIN_DATA) : defaultDataDir();
 const library = process.env.MARGIN_FILES === "off" ? null
-  : createLibrary({ port, root, ...(process.env.MARGIN_DATA ? { dataDir: resolve(process.env.MARGIN_DATA) } : {}) });
+  : createLibrary({ port, root, dataDir, chatgpt: createChatGPT({ dataDir }) });
 const openBrowser = () => {
   if (process.argv.includes("--open") && process.platform === "darwin") spawn("open", [url]);
 };
