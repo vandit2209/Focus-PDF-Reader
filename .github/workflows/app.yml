@@ -1,0 +1,105 @@
+# Builds the app on each system, installs it there, tries it, removes it and looks for
+# leftovers. A version tag also puts the installers into a draft release on GitHub.
+name: Build the app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every step from elsewhere is locked to an exact, unchangeable version.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac, os: macos-latest }
+          - { name: windows, os: windows-latest }
+          - { name: linux, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The tag and the app agree on the version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: node -e 'import("./desktop/updates.mjs").then(({ cleanVersion }) => { const own = require("./package.json").version; if (cleanVersion(process.env.GITHUB_REF_NAME) !== own) throw Error(`${process.env.GITHUB_REF_NAME} is not ${own}`); })'
+      - run: node --test tests/desktop.test.mjs tests/library.test.mjs tests/chatgpt.test.mjs
+
+      - name: Build, install and try (Mac)
+        if: matrix.name == 'mac'
+        run: |
+          npm run app:build -- --mac
+          hdiutil attach -nobrowse -mountpoint /tmp/margin release/*.dmg
+          cp -R /tmp/margin/Margin.app /Applications/
+          hdiutil detach /tmp/margin
+          codesign --verify --deep --strict /Applications/Margin.app
+          node tests/packaged.mjs /Applications/Margin.app/Contents/MacOS/Margin "$RUNNER_TEMP/docs"
+          node tests/packaged-uninstall.mjs /Applications/Margin.app/Contents/MacOS/Margin "$RUNNER_TEMP/docs"
+      - name: Build, install and try (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          npm run app:build -- --win
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Start-Process -Wait -FilePath (Get-Item release/*-windows.exe).FullName -ArgumentList '/S'
+          $program = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Margin.exe | Select-Object -First 1).FullName
+          Write-Host "installed: $program"
+          node tests/packaged.mjs $program "$env:RUNNER_TEMP\docs"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/packaged-uninstall.mjs $program "$env:RUNNER_TEMP\docs"
+          exit $LASTEXITCODE
+      - name: Build, install and try (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          npm run app:build -- --linux
+          sudo apt-get update -q && sudo apt-get install -y -q ./release/*-linux.deb
+          xvfb-run -a node tests/packaged.mjs "$(command -v margin-pdf-reader | xargs readlink -f)" "$RUNNER_TEMP/docs"
+          node tests/packaged-uninstall.mjs /opt/Margin/margin-pdf-reader "$RUNNER_TEMP/docs"
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: ${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            release/Margin-*
+            release/latest*.yml
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          path: files
+          merge-multiple: true
+      - name: Put the installers into a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la files
+          # What Margin reads to find and check a new version; see desktop/updates.mjs.
+          (cd files && for f in *.dmg *.deb *.exe *.AppImage; do jq -n --arg name "$f" --argjson size "$(stat -c %s "$f")" --arg digest "sha256:$(sha256sum "$f" | cut -d ' ' -f 1)" '{$name, $size, $digest}'; done) | jq -s '{assets: .}' > latest.json
+          jq -e '.assets | length == 4' latest.json
+          mv latest.json files/
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Margin ${GITHUB_REF_NAME#v}" --notes "Draft: installers are attached."
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber

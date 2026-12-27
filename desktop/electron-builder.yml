@@ -1,0 +1,74 @@
+# How the app is packed: npm run app:build. Nothing here signs with a paid identity;
+# add `identity` (Mac) or `signtoolOptions` (Windows) when there is one.
+appId: io.github.vandit2209.margin
+productName: Margin
+copyright: Copyright (C) 2026 vandit2209. GNU AGPL v3.
+directories: { output: release, buildResources: desktop }
+files:
+  # The positive file list limits app files. Keep the production dependencies
+  # electron-builder collects separately, including electron-updater.
+  - package.json
+  - LICENSE
+  - dist/**
+  - desktop/*.mjs
+  - desktop/preload.cjs
+  - desktop/icons/icon.png
+  - scripts/library.mjs
+  - scripts/chatgpt.mjs
+  - scripts/pictures.mjs
+  - scripts/server.mjs
+asar: true
+npmRebuild: false
+# The app cannot be started as plain Node, given a debugger, or have its code swapped.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+electronLanguages: [en, en-US]
+publish: { provider: github, owner: vandit2209, repo: Focus-PDF-Reader, releaseType: draft }
+
+mac:
+  category: public.app-category.productivity
+  icon: desktop/icons/icon-mac.png
+  target: [{ target: dmg, arch: universal }]
+  artifactName: Margin-${version}-mac.dmg
+  identity: "-"
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: desktop/entitlements.plist
+  entitlementsInherit: desktop/entitlements.plist
+  fileAssociations: [{ ext: pdf, name: PDF document, role: Editor, rank: Alternate }]
+  # Margin never uses these; without the texts macOS refuses them outright.
+  extendInfo:
+    NSCameraUsageDescription: null
+    NSMicrophoneUsageDescription: null
+    NSAudioCaptureUsageDescription: null
+    NSBluetoothAlwaysUsageDescription: null
+    NSBluetoothPeripheralUsageDescription: null
+dmg:
+  title: Margin ${version}
+  writeUpdateInfo: false
+  contents: [{ x: 150, y: 190 }, { x: 390, y: 190, type: link, path: /Applications }]
+
+win:
+  icon: desktop/icons/icon.png
+  target: [{ target: nsis, arch: x64 }]
+  artifactName: Margin-${version}-windows.exe
+nsis:
+  oneClick: true
+  perMachine: false
+  include: desktop/installer.nsh
+
+linux:
+  icon: desktop/icons/icon.png
+  category: Office
+  synopsis: A PDF reader with keyboard focus and marks
+  maintainer: Margin
+  mimeTypes: [application/pdf]
+  target: [{ target: AppImage, arch: x64 }, { target: deb, arch: x64 }]
+  artifactName: Margin-${version}-linux.${ext}
+  executableName: margin-pdf-reader
+deb: { packageCategory: text }

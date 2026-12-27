@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- An interactive demo from an answer runs here: no network, storage or access to Margin. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'" />
+    <title>Interactive demo</title>
+    <script>
+      // Only inside Margin's sandboxed frame, where this page has an origin of its own ("null").
+      // Anywhere else it does nothing, so no other site can use it to run code here.
+      if (self.origin === "null" && parent !== self)
+        addEventListener("message", (event) => {
+          if (event.source !== parent || typeof event.data !== "string") return;
+          document.open();
+          document.write(event.data);
+          document.close();
+        }, { once: true });
+    </script>
+  </head>
+  <body></body>
+</html>

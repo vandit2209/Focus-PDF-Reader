@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <!-- Only Margin's own code runs, and nothing shown here, such as an answer or its diagrams, may contact another site. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'none'; font-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#163e35" />
+    <title>Margin — A little more focus.</title>
+    <link rel="icon" sizes="16x16 32x32 48x48" href="favicon.ico?v=1" />
+    <link rel="icon" type="image/png" sizes="96x96" href="icon.png?v=1" />
+    <link rel="apple-touch-icon" href="icon-touch.png?v=1" />
+    <link rel="mask-icon" href="icon-pinned.svg?v=1" color="#214d41" />
+    <link rel="stylesheet" href="vendor/pdf_viewer.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="book-layout.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Margin home"
+        ><span class="brand-icon">m<span>·</span></span
+        >margin<span class="app-version" title="Version of Margin">v1.2.4</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
+      >
+      <div id="headerActions" class="header-actions">
+        <span class="local-label">◉ Files stay on your device</span
+        ><button id="appButton" class="button" hidden>App settings</button
+        ><button
+          id="helpButton"
+          class="icon-button"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts: see and change them"
+          data-keys="help"
+        >
+          ?</button
+        ><button id="recentsButton" class="button">Recents</button><button id="openButton" class="button primary">Open PDF</button>
+      </div>
+    </header>
+    <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden />
+    <main id="welcome">
+      <div class="intro">
+        <span class="eyebrow">YOUR SPACE TO READ</span>
+        <h1>Stay with the thought.</h1>
+        <p>
+          A quieter way to read, highlight, and make sense of your PDFs.<br />One
+          word. One sentence. At your pace.
+        </p>
+      </div>
+      <button id="dropZone" class="drop-zone">
+        <span class="document-icon" aria-hidden="true"
+          ><i></i><i></i><i></i><i></i></span
+        ><strong>Drop your PDF here</strong
+        ><span>or <u>browse your files</u></span
+        ><small>Local, private, and ready when you are.</small>
+      </button>
+      <button id="demoButton" class="text-button">
+        Take a look with a sample document <span>↗</span>
+      </button>
+      <div class="features">
+        <article>
+          <span class="feature-symbol">▧</span>
+          <h2>Follow your focus</h2>
+          <p>
+            A soft blue guide keeps your place.<br />Move by word or sentence.
+          </p>
+          <kbd data-key="previous">←</kbd> <kbd data-key="next">→</kbd>
+        </article>
+        <article>
+          <span class="feature-symbol marker-symbol">▰</span>
+          <h2>Keep what matters</h2>
+          <p>
+            Mark a start. Find your end.<br />Highlight in four thoughtful
+            colors.
+          </p>
+          <kbd data-key="highlight">H</kbd>
+        </article>
+        <article>
+          <span class="feature-symbol underline-symbol">U</span>
+          <h2>Make your mark</h2>
+          <p>A familiar blue underline,<br />without getting in the way.</p>
+          <kbd data-key="underline">U</kbd>
+        </article>
+      </div>
+      <footer class="welcome-footer">
+        Less distraction. More understanding.<span
+          >BUILT FOR YOUR READING RHYTHM</span
+        >
+      </footer>
+    </main>
+    <section id="reader" hidden aria-label="PDF reader">
+      <div id="readerToolbar" class="toolbar">
+        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v1.2.4</span></a>
+        <button id="sidebarToggle" class="icon-button" aria-controls="documentSidebar" aria-expanded="true" aria-label="Hide page sidebar" title="Hide page sidebar" data-keys="sidebar">☰</button>
+        <div class="document-title">
+          <strong id="fileName"></strong><small id="fileInfo"></small>
+        </div>
+        <button id="searchButton" class="tool-button" aria-label="Search this document" title="Search" data-keys="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg> <span>Search</span></button>
+        <button id="selectTextButton" class="tool-button" aria-pressed="false" aria-label="Select text" title="Select text to copy. Option/Alt-drag selects at any time." data-keys="select"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M9 20h6M12 4v16"/></svg> <span>Select</span></button>
+        <div id="focusControl" class="tool-group focus-control" aria-label="Reading focus">
+          <button id="wordMode" class="segmented active" aria-pressed="true">Word</button
+          ><button id="sentenceMode" class="segmented" aria-pressed="false">Sentence</button>
+        </div>
+        <div id="markTools" class="tool-group">
+          <button id="highlightButton" class="tool-button" aria-label="Highlight" title="Start or finish highlight" data-keys="highlight">▰ <span>Highlight</span></button>
+          <div id="colors" class="colors" aria-label="Highlight color">
+            <button data-color="yellow" class="swatch yellow active" aria-label="Yellow highlight" aria-pressed="true"></button
+            ><button data-color="green" class="swatch green" aria-label="Green highlight" aria-pressed="false"></button
+            ><button data-color="blue" class="swatch blue" aria-label="Blue highlight" aria-pressed="false"></button
+            ><button data-color="red" class="swatch red" aria-label="Red highlight" aria-pressed="false"></button>
+          </div>
+          <button id="underlineButton" class="tool-button" aria-label="Underline" title="Start or finish underline" data-keys="underline"><u>U</u><span>Underline</span></button>
+          <button id="noteButton" class="tool-button" aria-label="Note" title="Start or finish a note" data-keys="note">✎ <span>Note</span></button>
+          <button id="undoButton" class="icon-button" aria-label="Undo annotation" title="Undo" data-keys="undo">↶</button>
+        </div>
+        <button id="saveButton" class="tool-button" title="Save marks and notes into the PDF" data-keys="save">⤓ <span id="saveLabel">Save</span><i id="unsavedDot" hidden title="Some marks are not in this PDF file yet"></i></button>
+        <button id="moreButton" class="icon-button" aria-label="More controls" aria-expanded="false" aria-controls="morePanel">⋯</button>
+      </div>
+      <div id="morePanel" aria-label="More controls" hidden></div>
+      <div class="reader-body">
+        <aside id="documentSidebar" class="page-sidebar" data-tab="pages">
+          <div class="sidebar-tabs" role="tablist" aria-label="Sidebar">
+            <button id="pagesTab" role="tab" data-tab="pages" aria-controls="pagesPanel" aria-selected="true">Pages <span id="pageCount"></span></button
+            ><button id="marksTab" role="tab" data-tab="marks" aria-controls="marksPanel" aria-selected="false">Review</button
+            ><button id="searchTab" role="tab" data-tab="search" aria-controls="searchPanel" aria-selected="false">Search</button>
+          </div>
+          <div id="pagesPanel" class="sidebar-panel" role="tabpanel" aria-labelledby="pagesTab">
+            <nav id="pageList" aria-label="Document pages"></nav>
+          </div>
+          <div id="marksPanel" class="sidebar-panel" role="tabpanel" aria-labelledby="marksTab" hidden>
+            <div id="markFilters" class="mark-filters" aria-label="Show">
+              <button data-filter="all" aria-pressed="true">All <span></span></button
+              ><button data-filter="notes" aria-pressed="false">Notes <span></span></button
+              ><button data-filter="questions" aria-pressed="false">Questions <span></span></button
+              ><button data-filter="open" aria-pressed="false">Open <span></span></button>
+            </div>
+            <p id="marksEmpty"></p>
+            <ul id="markList" aria-label="Marks and notes"></ul>
+            <label id="autoSaveRow" class="answer-check" hidden><input id="autoSave" type="checkbox" checked />Save to the PDF automatically</label>
+            <button id="exportButton" class="button">Export notes</button>
+          </div>
+          <div id="searchPanel" class="sidebar-panel" role="tabpanel" aria-labelledby="searchTab" hidden>
+            <div class="search-row">
+              <input id="searchInput" type="search" placeholder="Search this document" aria-label="Search this document" autocomplete="off" spellcheck="false" />
+              <button id="searchPrevious" class="icon-button" aria-label="Previous match" title="Previous match (Shift+Enter)">↑</button
+              ><button id="searchNext" class="icon-button" aria-label="Next match" title="Next match (Enter)">↓</button>
+            </div>
+            <p id="searchStatus" role="status" aria-live="polite"></p>
+            <ul id="searchResults" aria-label="Search results"></ul>
+          </div>
+        </aside>
+        <div id="sidebarResizer" class="sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical"
+          aria-controls="documentSidebar" aria-label="Resize sidebar" title="Drag to resize the sidebar. Double-click to reset."></div>
+        <div id="viewport" tabindex="0" aria-label="PDF pages. Use arrow keys to move reading focus.">
+          <div id="pages"></div>
+        </div>
+        <div id="askResize" role="separator" aria-orientation="vertical" aria-label="Resize question panel" tabindex="0" hidden></div>
+        <aside id="askPanel" aria-label="Question" hidden>
+          <header class="ask-header">
+            <span id="askTitle" class="ask-badge">Q1</span><small id="askWhere"></small>
+            <button id="askPrevious" class="icon-button" aria-label="Previous question">‹</button
+            ><button id="askNext" class="icon-button" aria-label="Next question">›</button
+            ><button id="askClose" class="icon-button" aria-label="Close question panel">×</button>
+          </header>
+          <button id="askExcerpt" title="Go to this sentence"></button>
+          <label for="askQuestion">Question</label>
+          <textarea id="askQuestion" rows="2" placeholder="What do you want to find out?"></textarea>
+          <div class="answer-head"><label for="askAnswer">Answer</label><button id="answerEdit" class="tool-button" hidden>Edit</button></div>
+          <div id="answerView" class="answer-view" tabindex="-1" aria-label="Formatted answer" hidden></div>
+          <textarea id="askAnswer" rows="6" placeholder="Write an answer. Paste or drop images here too."></textarea>
+          <details id="claudePanel" class="ai-panel">
+            <summary>Ask Claude</summary>
+            <div class="ai-row">
+              <label for="claudeScope">Include</label>
+              <select id="claudeScope" class="compact-select">
+                <option value="sentence">Marked text</option>
+                <option value="page" selected>This page</option>
+                <option value="near">Nearby pages</option>
+                <option value="wide">Marked page ±5 pages</option>
+              </select>
+            </div>
+            <label for="claudePrompt">Review the prompt</label>
+            <textarea id="claudePrompt" rows="5" spellcheck="false"></textarea>
+            <div id="claudeVisuals">
+              <p id="claudeRange"></p>
+              <div class="ai-row"><button class="button" id="claudePdf" disabled>Save text + images PDF</button></div>
+            </div>
+            <div class="ai-row">
+              <button class="button" id="claudeCopy">Copy text and open Claude</button>
+              <a href="https://claude.ai/new" id="claudeLink" target="_blank" rel="noopener noreferrer">Open Claude</a>
+            </div>
+            <p id="claudeStatus" role="status"></p>
+            <label for="claudeReply">Paste Claude’s reply here</label>
+            <textarea id="claudeReply" rows="2"></textarea>
+            <div class="ai-row"><button class="button" id="claudeAdd" disabled>Append to answer</button></div>
+          </details>
+          <section id="aiPanel" class="ai-panel" aria-label="ChatGPT" hidden>
+            <div id="aiSignedOut">
+              <p>Use your ChatGPT plan to answer questions about this PDF.</p>
+              <div id="aiAccounts"></div>
+            </div>
+            <div id="aiPending" hidden>
+              <span>Finish signing in on the OpenAI tab…</span>
+              <button id="aiCancel" class="tool-button">Cancel</button>
+            </div>
+            <div id="aiSignedIn" hidden>
+              <div class="ai-row">
+                <button id="aiAsk" class="button">Ask ChatGPT</button>
+                <select id="aiModel" class="compact-select" aria-label="ChatGPT model"></select>
+                <select id="aiEffort" class="compact-select" aria-label="Effort" title="How long ChatGPT thinks before answering. Lower is faster and uses less of your plan; higher suits hard questions"></select>
+                <select id="aiScope" class="compact-select" aria-label="Pages to include" title="More pages use more of your plan">
+                  <option value="selection">This page</option>
+                  <option value="near" selected>Nearby pages</option>
+                  <option value="wide">Marked page ±5 pages</option>
+                </select>
+                <label class="ai-switch" title="Sends a picture of each included page, so ChatGPT can see figures, equations and scans. Uses more of your plan"><input id="aiImages" type="checkbox" />Page images</label>
+                <label class="ai-switch" title="ChatGPT may look for illustrations online, which uses a little more of your plan"><input id="aiPictures" type="checkbox" />Find pictures</label>
+              </div>
+              <div id="aiDraft" class="ai-draft" aria-live="off" hidden></div>
+              <p id="aiUsage" hidden></p>
+              <div class="ai-more">
+              <details>
+                <summary>What is sent when I ask?</summary>
+                <p>Your question, the marked text, the document name, and the text and pictures of the pages you chose go to OpenAI. Lower effort, fewer pages, or turning <b>Page images</b> off uses less of your plan, but without images ChatGPT cannot see figures. The PDF file itself is not sent.</p>
+                <p>With <b>Find pictures</b>, ChatGPT may search the web for illustrations, and this computer downloads them from the sites they are on. This uses a little more.</p>
+              </details>
+              <a id="aiManage" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" title="Opens your ChatGPT usage in a small window">Manage usage</a>
+              </div>
+              <div class="ai-account">
+                <span id="aiAvatar" class="ai-avatar" aria-hidden="true"></span>
+                <div class="ai-who">
+                  <strong id="aiEmail"></strong>
+                  <span>Using ChatGPT plan</span>
+                </div>
+                <div class="ai-account-actions">
+                  <button id="aiSwitch" class="button" title="Use another ChatGPT account">Switch</button>
+                  <button id="aiSignOut" class="button">Sign out</button>
+                </div>
+              </div>
+            </div>
+            <p id="aiMessage" class="ai-message" role="status"></p>
+          </section>
+          <div class="ask-images">
+            <div id="answerThumbs" aria-label="Answer images"></div>
+            <button id="addImage" class="button">＋ Image</button>
+            <input id="imageInput" type="file" accept="image/*" multiple hidden />
+          </div>
+          <div id="answerViewer" class="image-viewer" tabindex="0" aria-label="Answer image. Drag to move, scroll to zoom." hidden>
+            <p id="imageMissing" hidden>This image is no longer stored in this browser.</p>
+          </div>
+          <div id="viewerBar" class="viewer-bar" hidden>
+            <button id="viewerOut" class="icon-button" aria-label="Zoom image out">−</button
+            ><button id="viewerZoom" class="zoom-label" title="Fit image">100%</button
+            ><button id="viewerIn" class="icon-button" aria-label="Zoom image in">+</button>
+            <span>Drag to move · scroll to zoom</span>
+            <button id="viewerLarge" class="tool-button">⤢ Full screen</button>
+          </div>
+          <footer class="ask-footer">
+            <label class="answer-check"><input id="askAnswered" type="checkbox" />Answered</label>
+            <button id="askRemove" class="tool-button">Remove question</button>
+          </footer>
+        </aside>
+      </div>
+      <div class="statusbar">
+        <span id="status" role="status" aria-live="polite">Click a word to begin.</span>
+        <div id="pageNavigation" class="page-navigation" aria-label="Page navigation">
+          <button id="previousPage" class="icon-button" aria-label="Previous page" title="Previous page" data-keys="previousPage">←</button>
+          <input id="pageNumber" type="number" min="1" value="1" aria-label="Go to page" title="Go to page" />
+          <button id="nextPage" class="icon-button" aria-label="Next page" title="Next page" data-keys="nextPage">→</button>
+          <span id="position">Page 1</span>
+        </div>
+        <div id="viewControls" class="view-controls">
+          <span id="annotationCount">0 marks</span>
+          <select id="bookLayout" class="compact-select" aria-label="Book content layout" title="Show one page, or two facing pages"><option value="single">One side</option><option value="spread">Both sides</option></select>
+          <div class="zoom-controls">
+            <select id="fitMode" class="compact-select" aria-label="Page fit" title="How pages fill the reading area"><option value="auto">Auto fit</option><option value="page">Whole page</option><option value="width">Full width</option></select>
+            <button id="zoomOut" class="icon-button" aria-label="Zoom out" title="Zoom out" data-keys="zoomOut">−</button
+            ><button id="zoomLabel" class="zoom-label" title="Return to fit" data-keys="zoomFit">Fit</button
+            ><button id="zoomIn" class="icon-button" aria-label="Zoom in" title="Zoom in" data-keys="zoomIn">+</button>
+          </div>
+          <label class="sensitivity-control" title="Click-and-drag sensitivity: higher turns the page with a shorter drag">Drag <input id="dragSensitivity" type="range" min="50" max="200" step="25" value="100" aria-label="Drag sensitivity" /><output id="dragSensitivityValue" for="dragSensitivity">1×</output></label>
+          <button id="turnHandle" title="Drag left and hold to pause the page turn" aria-label="Drag to turn page">Turn corner ↖</button>
+          <button id="fullscreenButton" class="icon-button" aria-label="Full screen" title="Full screen" data-keys="fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="grow" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="shrink" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
+        </div>
+      </div>
+    </section>
+    <div id="markMenu" role="dialog" aria-label="Edit mark" hidden>
+      <div class="mark-menu-row">
+        <div id="markColors" class="colors" aria-label="Mark color">
+          <button data-mark-color="yellow" class="swatch yellow" aria-label="Make yellow"></button
+          ><button data-mark-color="green" class="swatch green" aria-label="Make green"></button
+          ><button data-mark-color="blue" class="swatch blue" aria-label="Make blue"></button
+          ><button data-mark-color="red" class="swatch red" aria-label="Make red"></button>
+        </div>
+        <button id="removeMark" class="tool-button">Remove</button>
+        <button id="closeMarkMenu" class="icon-button" aria-label="Close">×</button>
+      </div>
+      <div class="mark-menu-row">
+        <button id="questionToggle" class="tool-button">? Make it a question</button>
+      </div>
+      <textarea id="markNote" rows="3" placeholder="Add a note…" aria-label="Note"></textarea>
+    </div>
+    <div id="dropOverlay" hidden>
+      <div>
+        Drop your PDF to open it<span>Your files stay on this device.</span>
+      </div>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="imageDialog" aria-label="Answer image, full screen">
+      <div class="large-bar">
+        <span id="largeTitle"></span>
+        <button id="largePrevious" class="icon-button" aria-label="Previous image">‹</button
+        ><button id="largeNext" class="icon-button" aria-label="Next image">›</button
+        ><button id="largeOut" class="icon-button" aria-label="Zoom out image">−</button
+        ><button id="largeZoom" class="zoom-label" title="Fit image">100%</button
+        ><button id="largeIn" class="icon-button" aria-label="Zoom in image">+</button
+        ><button id="largeClose" class="icon-button" aria-label="Close full screen image">×</button>
+      </div>
+      <div id="largeViewer" class="image-viewer" tabindex="0" aria-label="Image. Drag to move, scroll to zoom."></div>
+    </dialog>
+    <dialog id="aiWelcome" aria-labelledby="aiWelcomeTitle">
+      <h2 id="aiWelcomeTitle">You're using your ChatGPT plan</h2>
+      <p>Questions you send with <b>Ask ChatGPT</b> count toward your ChatGPT plan. You can review usage and set limits for Margin in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT settings</a>.</p>
+      <p>Each one sends your question, the marked sentence, the document name, and the text and pictures of the pages you choose to OpenAI. ChatGPT may also look for pictures online. You can turn off either kind of picture. Nothing is sent until you ask.</p>
+      <form method="dialog"><button class="button">Got it</button></form>
+    </dialog>
+    <dialog id="recentsDialog" aria-labelledby="recentsTitle">
+      <button id="closeRecents" class="icon-button close-dialog" aria-label="Close recent files">×</button>
+      <span class="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
+      <h2 id="recentsTitle">Recent PDFs</h2>
+      <label for="recentSearch">Search recent files</label>
+      <input id="recentSearch" type="search" placeholder="Search by name or location" autocomplete="off" />
+      <p id="recentMessage" role="status" aria-live="polite"></p>
+      <ul id="recentList" aria-label="Recent PDFs"></ul>
+      <p class="recents-note">Your last 10 PDFs, saved on this device. The browser may hide the original folder location. To see marks made somewhere else, such as in the Margin app, choose the file again with Open PDF.</p>
+    </dialog>
+    <dialog id="helpDialog">
+      <button
+        id="closeHelp"
+        class="icon-button close-dialog"
+        aria-label="Close shortcuts"
+      >
+        ×</button
+      ><span class="eyebrow">A SMALL GUIDE</span>
+      <button id="appFromHelp" class="button" hidden>App: updates, uninstall</button>
+      <h2>Find your reading rhythm.</h2>
+      <p class="shortcut-intro">Click a key to change it, then press the new one, alone or with others such as <kbd data-combo="Mod+Shift+k"></kbd>. Changes are kept in <span id="shortcutPlace">this browser</span>.</p>
+      <p id="shortcutMessage" role="status"></p>
+      <div id="shortcutList"></div>
+      <div class="shortcut-tools">
+        <button id="shortcutExport" class="button">Export keys</button>
+        <button id="shortcutImport" class="button">Import keys</button>
+        <button id="shortcutReset" class="button">Put back all the usual keys</button>
+        <input id="shortcutFile" type="file" accept="application/json,.json" aria-label="Shortcuts file" hidden />
+      </div>
+      <p><kbd>Esc</kbd> always cancels an unfinished mark. By touch, swipe up or down in Sentence focus for the next or previous sentence.</p>
+      <p>
+        Click any word to place your focus. Start a mark, move or hover to
+        preview, then press the shortcut again to keep it. Ranges work in either
+        direction and across pages. Pressing <kbd data-key="note">N</kbd> or <kbd data-key="question">Q</kbd> twice
+        in one place takes the whole sentence.
+      </p>
+      <p>
+        Hold and drag a page to turn it, and keep holding to peek. In One side,
+        drag right to go back and left to go forward, anywhere on the page or
+        the empty space beside it. The <strong>Drag</strong> slider sets how far
+        you need to move.
+      </p>
+      <p>
+        Press <kbd data-key="select">T</kbd> or choose <strong>Select</strong> and a drag selects
+        text instead of turning the page; press it again to turn. Hold
+        <kbd>⌥ / alt</kbd> to select once. Copy with <kbd>⌘C</kbd>,
+        <kbd>ctrl C</kbd> or right-click.
+      </p>
+      <p>
+        Click a mark
+        to recolor, note or remove it. A question opens a panel
+        beside the page for a written answer and images. Marks are
+        written back into the same PDF as you go, where other apps can see them
+        and Margin can still undo or remove them later. The untouched original
+        is backed up once, in Margin’s folder.
+      </p>
+      <p id="sourceNote">
+        Margin is free software, © 2026 vandit2209, under the
+        <a href="https://github.com/vandit2209/Focus-PDF-Reader/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL v3</a>,
+        without warranty. Its
+        <a href="https://github.com/vandit2209/Focus-PDF-Reader" target="_blank" rel="noopener noreferrer">source code</a>
+        is on GitHub.
+      </p>
+    </dialog>
+    <dialog id="appDialog">
+      <button id="closeApp" class="icon-button close-dialog" aria-label="Close app settings">×</button>
+      <span id="appVersion" class="eyebrow"></span>
+      <h2>Margin on this computer</h2>
+      <h3>Updates</h3>
+      <p id="updateStatus" role="status"></p>
+      <div class="shortcut-tools">
+        <button id="updateButton" class="button primary">Check for updates</button>
+        <button id="updateNotes" class="button">What’s new</button>
+      </div>
+      <label class="app-choice"><input id="updateAuto" type="checkbox" checked /> Look for new versions on GitHub by itself</label>
+      <h3>Your marks</h3>
+      <p>Marks, notes, questions and answers are saved inside your PDF. Open the same file on the Margin website, or send it to a friend who has Margin, and they are all there. Signed and password-protected PDFs cannot be changed, so their marks stay in Margin until you save a copy or export your notes.</p>
+      <h3>Uninstall</h3>
+      <p>Removes the app and everything it kept for itself in <span id="appFolder"></span>. Your PDFs stay where they are, with their marks.</p>
+      <button id="uninstallButton" class="button danger">Uninstall Margin…</button>
+    </dialog>
+    <div id="updateNotice" role="status" hidden>
+      <span id="updateNoticeText"></span>
+      <button id="updateNoticeButton" class="button primary"></button>
+      <button id="updateLater" class="tool-button">Later</button>
+    </div>
+    <dialog id="passwordDialog">
+      <form method="dialog">
+        <span class="eyebrow">PROTECTED DOCUMENT</span>
+        <h2 id="passwordTitle">Enter the PDF password</h2>
+        <input
+          id="passwordInput"
+          type="password"
+          autocomplete="off"
+          aria-label="PDF password"
+          required
+        />
+        <div class="dialog-actions">
+          <button value="cancel" formnovalidate class="button">Cancel</button
+          ><button value="open" class="button primary">Open document</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
