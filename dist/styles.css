@@ -565,6 +565,10 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 .ai-more details { min-width: 0; }
 .ai-more a { flex: none; }
 .ai-panel summary { width: fit-content; cursor: pointer; color: #6b5a92; }
+#aiSaved { margin-top: 12px; }
+#aiSavedList .ai-row { margin: 8px 0; justify-content: space-between; overflow-wrap: anywhere; }
+#aiSavedList span { flex: 1; min-width: 0; }
+#aiStorage { color: #884410; }
 #claudePanel summary { font-weight: 600; font-size: 13px; color: #5b3fa0; }
 #claudePanel .ai-row { margin-top: 8px; }
 #claudePanel > label { display: block; margin: 10px 0 4px; }

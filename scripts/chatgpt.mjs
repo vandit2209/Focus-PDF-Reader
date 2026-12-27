@@ -1,12 +1,11 @@
 /** "Sign in with ChatGPT": answers questions with the reader's own ChatGPT plan.
  *  Follows https://developers.openai.com/siwc/token-sharing-open-source (preview, for
  *  open-source apps that run on the user's computer).
- *  - Tokens stay in Margin's folder, readable only by this user. The page never gets them.
+ *  - Tokens stay in the backend. Only protected records may be persisted.
  *  - Sign-in happens on OpenAI's site and returns to a short-lived listener on 127.0.0.1. */
 import http from "node:http";
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
-import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { credentials } from "./credentials.mjs";
 import { loadPicture } from "./pictures.mjs";
 
 const ISSUER = "https://auth.openai.com", API = "https://api.openai.com/v1";
@@ -85,37 +84,30 @@ function explain(status, code) {
   return "ChatGPT could not answer this request.";
 }
 
-export function createChatGPT({ dataDir, fetch = globalThis.fetch, issuer = ISSUER, api = API, picture = loadPicture }) {
-  const file = join(dataDir, "chatgpt.json");
-  let store = null, pending = null, refreshing = null, lastError = "";
+export function createChatGPT({ dataDir, protection, fetch = globalThis.fetch, issuer = ISSUER, api = API, picture = loadPicture }) {
+  const storage = credentials(dataDir, protection);
+  let store = null, pending = null, lastError = "";
   const asking = new Set(), withoutPictures = new Set(), withoutImages = new Set(), withoutEffort = new Set(); // Models that refused picture search, page images, or an effort ("model effort").
 
-  async function load() {
-    if (store) return store;
-    try {
-      const saved = JSON.parse(await readFile(file, "utf8"));
-      if (typeof saved.hostId === "string" && Array.isArray(saved.accounts)) return store ||= saved;
-    } catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
-    return store ||= { hostId: `urn:uuid:${randomUUID()}`, active: null, accounts: [] };
+  // Serialize changes through the backend shared by all windows. A rotating
+  // refresh token must never race sign-out or another account's sign-in.
+  let queue = Promise.resolve();
+  function exclusive(work) {
+    const result = queue.then(async () => {
+      store ??= await storage.read() ?? { hostId: `urn:uuid:${randomUUID()}`, active: null, accounts: [] };
+      return work();
+    });
+    queue = result.then(() => {}, () => {});
+    return result;
   }
-  let writing = Promise.resolve();
-  function save() {
-    const work = async () => {
-      const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-      try { await writeFile(temporary, JSON.stringify(store, null, 1), { mode: 0o600 }); await rename(temporary, file); }
-      catch (error) { await rm(temporary, { force: true }); throw error; }
-    };
-    return writing = writing.then(work, work);
-  }
+  const save = () => storage.save(store);
   const activeAccount = () => store.accounts.find(a => a.clientId === store.active && a.refreshToken);
 
   async function status() {
-    await load();
     const account = activeAccount(), names = new Map();
     return {
       signedIn: Boolean(account), planEnabled: Boolean(account?.scopes.includes(PLAN_SCOPE)), active: account?.clientId ?? null,
-      pending: Boolean(pending), error: lastError,
+      pending: Boolean(pending), error: lastError, storage: storage.mode,
       accounts: store.accounts.map(({ clientId, email }) => {
         const count = (names.get(email) || 0) + 1;
         names.set(email, count);
@@ -157,18 +149,24 @@ export function createChatGPT({ dataDir, fetch = globalThis.fetch, issuer = ISSU
     try {
       const response = await fetch(`${issuer}/.well-known/jwks.json`, { redirect: "error", signal: AbortSignal.timeout(20e3) });
       claims = verifyIdToken(body.id_token, { keys: (await response.json()).keys, clientId, nonce: attempt.nonce, issuer });
-    } catch (error) { throw new ChatGPTError(502, `The sign-in could not be verified (${error.message}).`); }
+    } catch { throw new ChatGPTError(502, "The sign-in could not be verified."); }
     if (attempt.account && attempt.account.subject !== claims.sub) throw new ChatGPTError(409, "That is a different ChatGPT account. Choose “Use another account” to add it.");
     if (pending !== attempt) throw new ChatGPTError(409, "This sign-in was cancelled.");
     const account = attempt.account || store.accounts.find(a => a.clientId === clientId) || { clientId, scopes: [] };
+    if (account.subject && account.subject !== claims.sub) throw new ChatGPTError(409, "This account registration belongs to a different user.");
+    const previous = structuredClone(store);
     if (!store.accounts.includes(account)) store.accounts.push(account);
     keepTokens(account, body);
-    Object.assign(account, { subject: claims.sub, email: claims.email || "", idToken: body.id_token });
+    Object.assign(account, { subject: claims.sub, email: claims.email || "" });
     store.active = clientId;
-    await save();
+    try { await save(); }
+    catch (error) {
+      store = previous;
+      if (account.refreshToken) await revoke(account);
+      throw error;
+    }
   }
   async function login(accountId) {
-    await load();
     cancel();
     lastError = "";
     const account = accountId ? store.accounts.find(a => a.clientId === accountId) : null;
@@ -183,7 +181,7 @@ export function createChatGPT({ dataDir, fetch = globalThis.fetch, issuer = ISSU
           url.pathname !== "/auth/callback" || url.searchParams.get("state") !== attempt.state || attempt.used)
         return reply(404, "Nothing to see here.");
       attempt.used = true;
-      try { await finish(attempt, url.searchParams); reply(200, "You are signed in. Close this tab and return to Margin."); }
+      try { await exclusive(() => finish(attempt, url.searchParams)); reply(200, "You are signed in. Close this tab and return to Margin."); }
       catch (error) {
         const message = error instanceof ChatGPTError ? error.message : "Margin could not store the sign-in.";
         if (pending === attempt) lastError = message;
@@ -202,18 +200,14 @@ export function createChatGPT({ dataDir, fetch = globalThis.fetch, issuer = ISSU
       scope: SCOPE, resource: API, state: attempt.state, nonce: attempt.nonce,
       code_challenge_method: "S256", code_challenge: createHash("sha256").update(attempt.verifier).digest("base64url"),
       ...(account ? {} : { agent_name_hint: "Margin" }),
-      ...(account?.email ? { login_hint: account.email } : {}),
-      ...(account?.idToken ? { id_token_hint: account.idToken } : {}),
       // Plan use was declined earlier and is now asked for again.
       ...(account?.refreshToken && !account.scopes.includes(PLAN_SCOPE) ? { prompt: "consent" } : {}),
     });
     return { url: url.href };
   }
-  async function stop() {
-    await load();
+  function stop() {
     cancel();
     for (const controller of asking) controller.abort();
-    await refreshing?.catch(() => {});
   }
   /** Tells OpenAI to end a sign-in; false when it did not confirm. */
   async function revoke(account) {
@@ -224,52 +218,55 @@ export function createChatGPT({ dataDir, fetch = globalThis.fetch, issuer = ISSU
     }
     return false;
   }
-  async function logout() {
-    await stop();
-    const account = activeAccount();
-    if (!account) return { revoked: true };
-    const revoked = await revoke(account);
-    // The registration is kept, so signing in again reuses it.
+  function clearTokens(account) {
     for (const key of ["accessToken", "refreshToken", "idToken", "expiresAt"]) delete account[key];
-    store.active = null;
-    await save();
-    return { revoked };
   }
-  /** Ends every saved sign-in and deletes the file, for when Margin itself is removed. */
+  async function logout({ all = false, remove = null } = {}) {
+    if (remove !== null && (typeof remove !== "string" || !remove))
+      throw new ChatGPTError(400, "Choose an account to forget.");
+    const next = structuredClone(store);
+    const targets = next.accounts.filter(a => all || a.clientId === (remove ?? next.active));
+    if (remove && !targets.length) throw new ChatGPTError(404, "Unknown account");
+    stop();
+    const results = await Promise.all(targets.filter(a => a.refreshToken).map(revoke));
+    for (const account of targets) {
+      clearTokens(account);
+      if (account.clientId === next.active) next.active = null;
+    }
+    if (remove) next.accounts = next.accounts.filter(a => a.clientId !== remove);
+    await storage.save(next);
+    store = next;
+    lastError = "";
+    return { revoked: results.every(Boolean) };
+  }
+  /** Uninstall removes the entire local registration as well as the sessions. */
   async function forget() {
-    await stop();
+    stop();
     const results = await Promise.all(store.accounts.filter(a => a.refreshToken).map(revoke));
+    await storage.remove();
     store = null;
-    await writing.catch(() => {});
-    await rm(file, { force: true });
     return { revoked: results.every(Boolean) };
   }
   async function accessToken() {
-    await load();
     const account = activeAccount();
     if (!account) throw new ChatGPTError(409, "Sign in with ChatGPT first.", "signed_out");
     if (!account.scopes.includes(PLAN_SCOPE)) throw new ChatGPTError(409, "This sign-in does not allow Margin to use your ChatGPT plan.", "plan_disabled");
     if (account.accessToken && account.expiresAt > Date.now() + 120e3) return account.accessToken;
-    // Refresh tokens are single-use, so concurrent requests share one refresh.
-    refreshing ||= (async () => {
-      try {
-        keepTokens(account, await tokenRequest({ grant_type: "refresh_token", client_id: account.clientId, refresh_token: account.refreshToken, resource: API }));
-        await save();
-      } catch (error) {
-        if (!DEAD_TOKEN.has(error.code)) throw error;
-        delete account.accessToken;
-        delete account.refreshToken;
-        await save();
-        throw new ChatGPTError(409, "Your ChatGPT sign-in has ended. Sign in again.", "signed_out");
-      }
-    })().finally(() => { refreshing = null; });
-    await refreshing;
+    try {
+      keepTokens(account, await tokenRequest({ grant_type: "refresh_token", client_id: account.clientId, refresh_token: account.refreshToken, resource: API }));
+      await save();
+    } catch (error) {
+      if (!DEAD_TOKEN.has(error.code)) throw error;
+      clearTokens(account);
+      await save();
+      throw new ChatGPTError(409, "Your ChatGPT sign-in has ended. Sign in again.", "signed_out");
+    }
     return account.accessToken;
   }
 
   // ---- Requests
   async function call(path, options = {}) {
-    const token = await accessToken();
+    const token = await exclusive(accessToken);
     let response;
     try { response = await fetch(`${api}${path}`, { ...options, redirect: "error", headers: { ...options.headers, Authorization: `Bearer ${token}` } }); }
     catch (error) {
@@ -377,13 +374,23 @@ export function createChatGPT({ dataDir, fetch = globalThis.fetch, issuer = ISSU
   /** Requests under /api/chatgpt, already checked by the library's guard. */
   async function route(req, res, action, { json, body }) {
     const key = `${req.method} ${action}`;
-    if (key === "GET status") return json(await status());
+    if (key === "GET status") return json(await exclusive(status));
     if (key === "GET models") return json(await models());
-    if (key === "POST login") return json(await login((await body()).account));
+    if (key === "POST login") {
+      const { account } = await body();
+      return json(await exclusive(() => login(account)));
+    }
     if (key === "POST cancel") { cancel(); return json({}); }
-    if (key === "POST logout") return json(await logout());
+    if (key === "POST logout") return json(await exclusive(logout));
+    if (key === "POST logout-all") return json(await exclusive(() => logout({ all: true })));
+    if (key === "POST forget") {
+      const { account } = await body();
+      if (!account) throw new ChatGPTError(400, "Choose an account to forget.");
+      return json(await exclusive(() => logout({ remove: account })));
+    }
     if (key === "POST ask") return ask(req, res, await body());
     throw new ChatGPTError(404, "Not found");
   }
-  return { route, status, login, logout, forget, models, cancel };
+  return { route, models, cancel, status: () => exclusive(status), login: account => exclusive(() => login(account)),
+    logout: () => exclusive(logout), forget: () => exclusive(forget) };
 }

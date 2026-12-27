@@ -15,6 +15,7 @@ files:
   - desktop/icons/icon.png
   - scripts/library.mjs
   - scripts/chatgpt.mjs
+  - scripts/credentials.mjs
   - scripts/pictures.mjs
   - scripts/server.mjs
 asar: true

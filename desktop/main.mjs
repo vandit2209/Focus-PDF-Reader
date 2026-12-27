@@ -4,12 +4,13 @@
  *    preload.cjs. PDFs and answers are handled there, never in this process.
  *  - Nothing listens on the network, except during a ChatGPT sign-in (scripts/chatgpt.mjs).
  *  - Pages cannot leave margin://app/ or contact any site; links open in the browser. */
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createChatGPT } from "../scripts/chatgpt.mjs";
+import { desktopProtection } from "../scripts/credentials.mjs";
 import { createLibrary } from "../scripts/library.mjs";
 import { createBridge, HOME, HOST, mayRequest, ORIGIN } from "./bridge.mjs";
 import { createReplacer } from "./replace.mjs";
@@ -28,7 +29,6 @@ app.setName(NAME);
 app.setPath("userData", dataDir);
 if (isWindows) app.setAppUserModelId(ID);
 app.enableSandbox();
-if (isMac) app.commandLine.appendSwitch("use-mock-keychain"); // Nothing here needs the Keychain; do not add an entry to it.
 // macOS would keep a list of recent PDFs that no app may delete later, not even its own.
 if (isMac && app.isPackaged) systemPreferences.setUserDefault("NSRecentDocumentsLimit", "integer", 0);
 protocol.registerSchemesAsPrivileged([{ scheme: "margin", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -61,7 +61,8 @@ const picker = {
     return filePath || null;
   },
 };
-const chatgpt = createChatGPT({ dataDir });
+const protection = trial || app.commandLine.hasSwitch("use-mock-keychain") ? null : desktopProtection(safeStorage);
+const chatgpt = createChatGPT({ dataDir, protection });
 const library = createLibrary({
   dataDir, root, chatgpt, picker, hosts: [HOST], origins: [ORIGIN],
   find: async name => offered.filter(path => basename(path) === name),
@@ -270,7 +271,7 @@ async function uninstall() {
     });
     if (response !== 1) { removing = false; return; }
     await chatgpt.forget().catch(() => {});
-    startRemoval(plan);
+    startRemoval(plan, { key: protection ? NAME : "" }); // Tests must not touch the reader's own key.
     quitting = true;
     for (const { win } of pages.values()) win.destroy();
     app.exit(0); // At once: nothing may be written to the folders from here on.
