@@ -489,16 +489,16 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 .note-flag.question.answered { background: #5d8a6c; }
 .note-flag.emphasis { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #7a54c7; }
 .note-flag.tab { border-radius: 99px 99px 99px 0; opacity: .92; }
-#askResize { width: 7px; flex: none; cursor: col-resize; background: var(--line); touch-action: none; }
-#askResize:hover, #askResize:focus-visible { background: #b7a2e0; outline: none; }
-#askPanel { flex: none; display: flex; flex-direction: column; min-width: 0; overflow-y: auto; background: #fdfcff; padding: 10px 14px 12px; position: relative; }
+#askResize, #studyResize { width: 7px; flex: none; cursor: col-resize; background: var(--line); touch-action: none; }
+#askResize:hover, #askResize:focus-visible, #studyResize:hover, #studyResize:focus-visible { background: #b7a2e0; outline: none; }
+#askPanel, #studyPanel { flex: none; display: flex; flex-direction: column; min-width: 0; overflow-y: auto; background: #fdfcff; padding: 10px 14px 12px; position: relative; }
 #askPanel.dropping { box-shadow: inset 0 0 0 3px #7a54c7; }
 #askPanel > label { font-size: 11px; font-weight: 600; color: #6b5a92; margin: 10px 0 4px; }
-#askPanel textarea { width: 100%; flex: none; resize: vertical; padding: 9px; border: 1px solid #d5cde6; border-radius: 7px; font: inherit; font-size: 14px; line-height: 1.5; color: inherit; background: #fff; }
+#askPanel textarea, #studyPanel textarea { width: 100%; flex: none; resize: vertical; padding: 9px; border: 1px solid #d5cde6; border-radius: 7px; font: inherit; font-size: 14px; line-height: 1.5; color: inherit; background: #fff; }
 .ask-header { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; }
 .ask-header small { flex: 1; color: var(--muted); font-size: 11px; padding-left: 4px; }
 .ask-badge { background: #7a54c7; color: #fff; border-radius: 99px; font-size: 12px; font-weight: 600; padding: 3px 10px; }
-#askExcerpt { text-align: left; font-size: 12px; line-height: 1.5; color: #4c4264; background: #efe8fb; border-left: 3px solid #7a54c7; border-radius: 3px 6px 6px 3px; padding: 8px 10px; max-height: 96px; overflow-y: auto; flex: none; }
+#askExcerpt, #studyExcerpt { text-align: left; font-size: 12px; line-height: 1.5; color: #4c4264; background: #efe8fb; border-left: 3px solid #7a54c7; border-radius: 3px 6px 6px 3px; padding: 8px 10px; max-height: 96px; overflow-y: auto; flex: none; }
 #askPanel textarea[hidden] { display: none; }
 .answer-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 4px; min-height: 24px; flex: none; }
 .answer-head label { font-size: 11px; font-weight: 600; color: #6b5a92; }
@@ -946,6 +946,18 @@ dialog p {
   .toolbar { padding: 4px 10px; gap: 6px; }
   .toolbar .header-actions { gap: 6px; padding-left: 8px; }
 }
+/* Study mode adds a button, so the words give way a little sooner. */
+@media (max-width: 1590px) {
+  .toolbar:has(#studyButton:not([hidden])) .tool-button span { display: none; }
+}
+@media (max-width: 1180px) {
+  .toolbar:has(#studyButton:not([hidden])) { gap: 5px; padding-left: 10px; padding-right: 10px; }
+  .toolbar:has(#studyButton:not([hidden])) .header-actions { gap: 5px; padding-left: 6px; }
+  .toolbar:has(#studyButton:not([hidden])) .document-title { min-width: 50px; }
+}
+@media (max-width: 650px) {
+  .toolbar:has(#studyButton:not([hidden])) .app-version { display: none; }
+}
 @media (max-width: 1240px) {
   .statusbar { flex-wrap: wrap; justify-content: center; }
   #status { flex-basis: 100%; order: 3; }
@@ -1007,14 +1019,48 @@ dialog p {
 .recent-file { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 14px 10px; text-align: left; border-radius: 5px; overflow-wrap: anywhere; }
 .recent-file:hover { background: #edf3ef; }
 .recent-file strong { font-size: 14px; font-weight: 600; }
+/* Study mode */
+#studyFlow, #studyChoose { display: flex; flex-direction: column; gap: 10px; flex: none; }
+#studyFlow > .ai-row { flex-wrap: nowrap; }
+#studyFlow #studySection { flex: 1 1 0; }
+#studyHere { flex: none; font-size: 12px; padding: 7px 9px; white-space: nowrap; }
+#studyDone { width: 100%; height: 5px; border: 0; border-radius: 99px; overflow: hidden; background: #e9e2f5; accent-color: #7a54c7; appearance: none; }
+#studyDone::-webkit-progress-bar { background: #e9e2f5; }
+#studyDone::-webkit-progress-value { background: #7a54c7; }
+#studyDone::-moz-progress-bar { background: #7a54c7; }
+#studyPanel .study-main { background: #7a54c7; border-color: #7a54c7; color: #fff; font-weight: 600; }
+#studyPanel .button:disabled, #studyPanel .study-topic:disabled { opacity: .5; }
+.study-card { padding: 12px; background: #f5f0fd; border: 1px solid #ddd0f3; border-radius: 9px; }
+.study-card strong, .study-label { display: block; font-size: 12px; font-weight: 600; color: #6b5a92; }
+.study-card p { margin: 5px 0 10px; font-size: 14.5px; line-height: 1.5; color: #2a2438; }
+.study-card label { display: block; margin-bottom: 4px; font-size: 12px; color: #6b5a92; }
+.study-card .ai-row { margin-top: 8px; }
+#studyRead.reached #studyIRead { box-shadow: 0 0 0 3px #c5aaf2; }
+#studyTurns { display: flex; flex-direction: column; gap: 12px; }
+#studyTurns:empty { display: none; }
+.study-said { margin: 0 0 6px auto; width: fit-content; max-width: 92%; padding: 7px 11px; font-size: 13.5px; line-height: 1.45; color: #2f2745; background: #e9dffa; border-radius: 11px 11px 3px 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.study-note { margin: 0; font-size: 12px; line-height: 1.5; color: #6b6280; }
+#studyDraftBox .button { margin-top: 8px; padding: 7px 14px; font-size: 12px; }
+#studyTopics { display: flex; flex-direction: column; gap: 6px; margin-top: 5px; }
+.study-topic { padding: 9px 12px; text-align: left; font-size: 13.5px; line-height: 1.4; color: #3c2b66; background: #fff; border: 1px solid #cdbcec; border-radius: 9px; }
+.study-topic:hover:not(:disabled), .study-topic:focus-visible { background: #f3edfd; border-color: #7a54c7; }
+.study-ask { display: flex; gap: 6px; align-items: flex-end; }
+#studyPanel .study-ask textarea { flex: 1 1 0; width: auto; min-width: 0; }
+.study-ask .button { flex: none; padding: 10px 14px; font-size: 13px; }
+#studySentence { align-self: flex-start; font-size: 12.5px; color: #5b3fa0; }
+#studyMessage { margin: 8px 0 0; font-size: 12.5px; color: #a33d41; }
+#studyControls { margin-top: auto; }
+#studyControls .compact-select { flex: 1 1 0; }
+.mark.passage { background: #b79cec; opacity: .2; }
+.mark.passage-quote { background: #9a6cf0; opacity: .45; }
 .recent-location { font-size: 12px; color: var(--muted); line-height: 1.5; }
 @media (max-width: 650px) { .header-actions { gap: 6px; } #recentsButton { padding: 9px 6px; font-size: 12px; } }
 
 /* Too narrow to share: the panel floats over the page. */
 @media (max-width: 900px), (max-height: 480px) {
   .reader-body { position: relative; }
-  #askPanel { position: absolute; z-index: 11; right: 0; top: 0; bottom: 0; max-width: 100%; box-shadow: -8px 0 34px #18352830; }
-  #askResize { display: none; }
+  #askPanel, #studyPanel { position: absolute; z-index: 11; right: 0; top: 0; bottom: 0; max-width: 100%; box-shadow: -8px 0 34px #18352830; }
+  #askResize, #studyResize { display: none; }
 }
 /* Phone: one row above the page, one below, and everything occasional in a sheet.
  * app.js moves the control groups; keep this query in step with its matchMedia. */
@@ -1055,10 +1101,10 @@ dialog p {
   #pagesPanel #pageList { width: 150px; }
   .sidebar-resizer { display: none; }
   .sidebar-tabs button { padding: 11px 4px; font-size: 13px; }
-  #askPanel { width: 100% !important; }
+  #askPanel, #studyPanel { width: 100% !important; }
   .ask-header .icon-button { min-width: 42px; height: 42px; }
   .remove-thumb { width: 24px; height: 24px; }
-  #searchInput, #markNote, #askPanel textarea { font-size: 16px; } /* Smaller makes iOS zoom the page. */
+  #searchInput, #markNote, #askPanel textarea, #studyPanel textarea { font-size: 16px; } /* Smaller makes iOS zoom the page. */
   #markMenu { left: 8px !important; right: 8px; width: auto; top: auto !important; bottom: 56px; }
   #toast { bottom: 108px; }
 }

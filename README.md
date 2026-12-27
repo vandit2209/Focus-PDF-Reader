@@ -15,6 +15,7 @@ A plain HTML, CSS, and JavaScript PDF reader. Reading works offline without an a
 | Export notes as Markdown or a web page | Yes | Yes | Yes |
 | **Ask Claude** by copying a prompt or attaching a PDF with page images | Yes | Yes | Yes |
 | **Ask ChatGPT** inside Margin, with your own account | Yes | Yes | No |
+| **Study** a paper passage by passage with ChatGPT as a tutor | Yes | Yes | No |
 | Works without internet (except the AI features) | Yes | Yes | No, it needs internet to open |
 | New versions | Updates itself, on a Mac usually with a small download; the Debian package is installed by hand | Download the project again or run `git pull` | Always the newest |
 
@@ -132,6 +133,18 @@ Answers, yours or ChatGPT's, are shown formatted: headings, tables, LaTeX maths,
 - The panel counts the questions and tokens Margin used today, in this browser only. **Manage usage** opens [ChatGPT settings](https://chatgpt.com/settings/usage) in a small window for your plan's actual limits, which OpenAI does not share with apps.
 
 It is not available on the published website, which has no local server.
+
+## Study a paper (optional)
+
+**Study** in the toolbar opens a tutor beside the page. It divides the paper into short passages and takes them one at a time, with your own ChatGPT account as [above](#ask-chatgpt-optional) and its own choice of model and effort:
+
+1. **You try first.** The passage is tinted on the page, with one thing to look for. Write what you think it says if you like, then choose **I’ve read it** or **I’m stuck**.
+2. **ChatGPT explains** it briefly, with an intuition. For equations it puts in small numbers: a normal case, then edge cases.
+3. **You choose.** Pick a suggested topic, ask your own question, let it explain the sentence you are on, answer a quick prediction, or go to the **Next passage**.
+
+- **What is sent.** Nothing until you press **Start studying**. Then the text of the whole paper goes to OpenAI once, for an overview of its ideas and symbols. Each step sends the passage, short parts it builds on, the last five exchanges and the names of older ones, and questions you marked nearby. Pages with equations or figures go as pictures too. The PDF file itself is not sent.
+- **What is kept.** The whole conversation stays in Margin's folder (`study`), one file per PDF, and continues where you left off. It does not change the PDF or your marks, and is not saved into the PDF.
+- **Limits.** Passages are worked out from where the text stands on the page, so an unusual layout may be divided oddly; **Study where I am** goes to any place. Scanned papers are studied page by page, from pictures. Very long documents get an overview of their first part only.
 
 ## Versions
 

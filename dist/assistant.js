@@ -35,6 +35,9 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
     node.onclick = () => signIn(account);
     return node;
   }
+  // ---- Other panels that use the same account, such as Study mode
+  const watchers = [], pickers = [];
+  const changed = () => { for (const watcher of watchers) watcher(); };
   function render() {
     const usable = status.signedIn && status.planEnabled;
     $('aiPanel').hidden = false;
@@ -68,6 +71,7 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
     const name = saved.find(a => a.id === status.active)?.label || 'Account';
     $('aiEmail').textContent = $('aiEmail').title = name;
     $('aiAvatar').textContent = name[0].toUpperCase();
+    changed();
   }
   async function refresh() {
     const before = status;
@@ -86,24 +90,37 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
   }
   const EFFORTS = { none: 'No thinking', minimal: 'Minimal effort', low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Maximum effort' };
   /** Each model has its own levels. The choice is kept for models that have it. */
-  function showEfforts() {
-    const { efforts = [], usual } = models.find(m => m.id === $('aiModel').value) ?? {}, last = recall('margin:chatgpt-effort');
-    $('aiEffort').replaceChildren(new Option(usual ? `Usual effort (${EFFORTS[usual].replace(' effort', '').toLowerCase()})` : 'Usual effort', ''), ...efforts.map(e => new Option(EFFORTS[e], e)));
-    $('aiEffort').value = efforts.includes(last) ? last : '';
-    $('aiEffort').hidden = !efforts.length;
+  function showEfforts({ model, effort, store } = own) {
+    const { efforts = [], usual } = models.find(m => m.id === model.value) ?? {}, last = recall(`${store}-effort`) ?? recall('margin:chatgpt-effort');
+    effort.replaceChildren(new Option(usual ? `Usual effort (${EFFORTS[usual].replace(' effort', '').toLowerCase()})` : 'Usual effort', ''), ...efforts.map(e => new Option(EFFORTS[e], e)));
+    effort.value = efforts.includes(last) ? last : '';
+    effort.hidden = !efforts.length;
   }
+  function showModels(picker) {
+    picker.model.replaceChildren(...models.map(m => new Option(m.name, m.id)));
+    const last = recall(`${picker.store}-model`) ?? recall('margin:chatgpt-model');
+    if (models.some(m => m.id === last)) picker.model.value = last;
+    showEfforts(picker);
+  }
+  /** A pair of menus for the model and its effort, remembered under `store`. */
+  function choices(picker) {
+    pickers.push(picker);
+    picker.model.onchange = () => { remember(`${picker.store}-model`, picker.model.value); showEfforts(picker); };
+    picker.effort.onchange = () => remember(`${picker.store}-effort`, picker.effort.value);
+    showModels(picker);
+    return picker;
+  }
+  const own = choices({ model: $('aiModel'), effort: $('aiEffort'), store: 'margin:chatgpt' });
   async function loadModels() {
     const account = status.active;
     const found = await service.models();
     if (account !== status.active) return;
     models = found;
     modelsFor = account;
-    $('aiModel').replaceChildren(...models.map(m => new Option(m.name, m.id)));
-    const last = recall('margin:chatgpt-model');
-    if (models.some(m => m.id === last)) $('aiModel').value = last;
-    showEfforts();
+    pickers.forEach(showModels);
     $('aiAsk').disabled = !models.length;
     if (!models.length) say('No ChatGPT models are available to this account.');
+    changed();
   }
   async function signIn(account) {
     say('');
@@ -317,8 +334,6 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
     $('aiAsk').textContent = 'Ask ChatGPT';
   }
   $('aiAsk').onclick = () => void askNow();
-  $('aiModel').onchange = e => { remember('margin:chatgpt-model', e.target.value); showEfforts(); };
-  $('aiEffort').onchange = e => remember('margin:chatgpt-effort', e.target.value);
   const pages = recall('margin:chatgpt-scope') || (recall('margin:chatgpt-page-only') === '1' ? 'selection' : 'near'); // The older setting.
   if (['selection', 'near', 'wide'].includes(pages)) $('aiScope').value = pages;
   $('aiScope').onchange = e => remember('margin:chatgpt-scope', e.target.value);
@@ -351,5 +366,9 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
     $('aiSignedOut').hidden = true;
     await refresh();
   }).catch(error => say(error.message));
-  return { stop, questionChanged, attach(target) { panel = target; } };
+  return { stop, questionChanged, attach(target) { panel = target; }, choices, signIn: () => signIn(), refresh: () => refresh().catch(() => {}),
+    onChange(watcher) { watchers.push(watcher); if (status) watcher(); },
+    state: () => ({ available: Boolean(service), signedIn: Boolean(status?.signedIn && status.planEnabled && !status.pending && models.length), pending: Boolean(status?.pending) }),
+    study: (request, handlers) => service.study(request, handlers),
+    addUsage(tokens) { addUsage(tokens); return { today: used().tokens }; } };
 }

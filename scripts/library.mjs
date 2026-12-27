@@ -242,17 +242,18 @@ export function createLibrary({ dataDir = defaultDataDir(), port, hosts = [`127.
       return pipeline(createReadStream(entry.path), res);
     }
     if (kind === "files" && id && method === "PUT") return json(await replaceFile(await entryFor(id), req));
-    if (kind === "state" && /^[0-9a-f]{8,128}$/.test(id || "")) {
+    // Reading places and marks, and the conversations of Study mode, one file per PDF.
+    if ((kind === "state" || kind === "study") && /^[0-9a-f]{8,128}$/.test(id || "")) {
       if (method === "GET") {
-        const text = await readFile(at("state", `${id}.json`), "utf8").catch(() => "null");
+        const text = await readFile(at(kind, `${id}.json`), "utf8").catch(() => "null");
         try { return json(JSON.parse(text)); } catch { return json(null); }
       }
       if (method === "PUT") {
         const value = await jsonBody(req);
         return serially(async () => {
           // A late request from another tab must not undo a newer one.
-          const current = await readFile(at("state", `${id}.json`), "utf8").then(JSON.parse).catch(() => null);
-          if (!((current?.rev ?? -1) > (value.rev ?? 0))) await writeAtomic(at("state", `${id}.json`), JSON.stringify(value));
+          const current = await readFile(at(kind, `${id}.json`), "utf8").then(JSON.parse).catch(() => null);
+          if (!((current?.rev ?? -1) > (value.rev ?? 0))) await writeAtomic(at(kind, `${id}.json`), JSON.stringify(value));
           json({ ok: true });
         });
       }

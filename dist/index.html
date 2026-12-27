@@ -112,6 +112,7 @@
           <button id="noteButton" class="tool-button" aria-label="Note" title="Start or finish a note" data-keys="note">✎ <span>Note</span></button>
           <button id="undoButton" class="icon-button" aria-label="Undo annotation" title="Undo" data-keys="undo">↶</button>
         </div>
+        <button id="studyButton" class="tool-button" aria-pressed="false" aria-label="Study mode" title="Study this paper with a tutor, passage by passage" data-keys="study" hidden>✦ <span>Study</span></button>
         <button id="saveButton" class="tool-button" title="Save marks and notes into the PDF" data-keys="save">⤓ <span id="saveLabel">Save</span><i id="unsavedDot" hidden title="Some marks are not in this PDF file yet"></i></button>
         <button id="moreButton" class="icon-button" aria-label="More controls" aria-expanded="false" aria-controls="morePanel">⋯</button>
       </div>
@@ -153,6 +154,73 @@
         <div id="viewport" tabindex="0" aria-label="PDF pages. Use arrow keys to move reading focus.">
           <div id="pages"></div>
         </div>
+        <div id="studyResize" role="separator" aria-orientation="vertical" aria-label="Resize study panel" tabindex="0" hidden></div>
+        <aside id="studyPanel" aria-label="Study mode" hidden>
+          <header class="ask-header">
+            <span class="ask-badge">Study</span><small id="studyWhere"></small>
+            <button id="studyPrevious" class="icon-button" aria-label="Previous passage" title="Previous passage">‹</button
+            ><button id="studyNextPassage" class="icon-button" aria-label="Following passage" title="Following passage">›</button
+            ><button id="studyClose" class="icon-button" aria-label="Close study panel">×</button>
+          </header>
+          <section id="studySignIn" class="ai-panel" hidden>
+            <p>Study mode uses your ChatGPT plan.</p>
+            <div class="ai-row"><button id="studyContinue" class="button">Continue with ChatGPT</button></div>
+          </section>
+          <section id="studyIntro" class="ai-panel">
+            <p id="studyIntroText"></p>
+            <div class="ai-row"><button id="studyStart" class="button study-main">Start studying</button></div>
+          </section>
+          <div id="studyFlow" hidden>
+            <progress id="studyDone" value="0" max="1" aria-label="Passages finished"></progress>
+            <div class="ai-row">
+              <select id="studySection" class="compact-select" aria-label="Go to section"></select>
+              <button id="studyHere" class="tool-button" title="Study the passage that holds your reading focus">Study where I am</button>
+            </div>
+            <button id="studyExcerpt" title="Show this passage on the page"></button>
+            <div id="studyMap" class="study-note" role="status"><span id="studyMapText"></span> <button id="studyMapRetry" class="tool-button">Try again</button></div>
+            <div id="studyTurns"></div>
+            <section id="studyRead" class="study-card">
+              <strong>Read it first. Look for this:</strong>
+              <p id="studyLook"></p>
+              <label for="studyThought">What do you think it says? (optional)</label>
+              <textarea id="studyThought" rows="2" placeholder="Even a rough guess helps you learn"></textarea>
+              <div class="ai-row">
+                <button id="studyIRead" class="button study-main" data-asks>I’ve read it</button>
+                <button id="studyStuck" class="button" data-asks>I’m stuck</button>
+              </div>
+            </section>
+            <section id="studyDraftBox" hidden>
+              <div id="studyDraft" class="answer-view" aria-live="off"></div>
+              <button id="studyStop" class="button">Stop</button>
+            </section>
+            <section id="studyChoose">
+              <div id="studyPredict" class="study-card">
+                <strong>Predict</strong>
+                <p id="studyPredictText"></p>
+                <textarea id="studyGuess" rows="1" aria-label="Your prediction" placeholder="Your guess"></textarea>
+                <div class="ai-row"><button id="studyCheck" class="button" data-asks>Check</button><button id="studySkip" class="tool-button">Skip</button></div>
+              </div>
+              <div id="studyMore"><strong class="study-label">Go deeper into</strong><div id="studyTopics"></div></div>
+              <label class="study-label" for="studyAsk">Ask your own</label>
+              <div class="study-ask"><textarea id="studyAsk" rows="1" placeholder="Anything about this passage"></textarea><button id="studySend" class="button" data-asks>Ask</button></div>
+              <button id="studySentence" class="tool-button" title="Click a sentence on the page first" data-asks>Explain the sentence I’m on</button>
+              <button id="studyNext" class="button study-main">Next passage →</button>
+            </section>
+          </div>
+          <p id="studyMessage" class="ai-message" role="status"></p>
+          <section id="studyControls" class="ai-panel" hidden>
+            <div class="ai-row">
+              <select id="studyModel" class="compact-select" aria-label="ChatGPT model for studying"></select>
+              <select id="studyEffort" class="compact-select" aria-label="Effort for studying" title="How long ChatGPT thinks before answering. Lower is faster and uses less of your plan"></select>
+            </div>
+            <p id="studyUsage"></p>
+            <details>
+              <summary>What is sent?</summary>
+              <p>To begin, the text of the whole paper goes to OpenAI once. Each step then sends the passage, short parts it builds on, your recent conversation, and questions you marked nearby. Pages with equations or figures are sent as pictures too. The PDF file itself is not sent.</p>
+              <p>Your whole conversation is kept in Margin’s folder on this computer.</p>
+            </details>
+          </section>
+        </aside>
         <div id="askResize" role="separator" aria-orientation="vertical" aria-label="Resize question panel" tabindex="0" hidden></div>
         <aside id="askPanel" aria-label="Question" hidden>
           <header class="ask-header">
