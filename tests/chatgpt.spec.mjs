@@ -102,6 +102,11 @@ test('sign in, ask about a sentence, stop, and sign out', async ({ page, context
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/access-0|refresh-0/);
     await page.locator('#aiSignOut').click();
     await expect(page.getByRole('button', { name: 'Continue with ChatGPT as reader@example.com' })).toBeVisible();
+    await expect(page.locator('#aiStorage')).toContainText('Secure storage is unavailable');
+    await page.locator('#aiSaved summary').click();
+    await page.getByRole('button', { name: 'Forget reader@example.com' }).click();
+    await expect(page.locator('#aiSaved')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     chatgpt.cancel();

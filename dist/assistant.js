@@ -43,6 +43,25 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
     $('aiSignedIn').hidden = status.pending || !usable;
     $('aiSignedOut').hidden = status.pending || usable;
     const saved = status.accounts;
+    const warnings = {
+      session: 'Secure storage is unavailable. This sign-in lasts until you quit Margin or stop the local server.',
+      locked: 'Saved accounts are locked. New sign-ins last for this session only. Unlock secure storage and restart Margin to manage saved accounts.',
+      legacyLocked: 'Your old sign-in file is still unencrypted. Allow secure storage and restart Margin to migrate it. New sign-ins last for this session only.',
+    };
+    $('aiStorage').textContent = warnings[status.storage] || '';
+    $('aiStorage').hidden = !$('aiStorage').textContent;
+    $('aiSaved').hidden = status.pending || !saved.length;
+    $('aiSavedList').replaceChildren(...saved.map(account => {
+      const row = document.createElement('div'), label = document.createElement('span'), forget = document.createElement('button');
+      row.className = 'ai-row';
+      label.textContent = account.label;
+      forget.className = 'button';
+      forget.textContent = 'Forget';
+      forget.setAttribute('aria-label', 'Forget ' + account.label);
+      forget.onclick = () => endSession(() => service.forget(account.id));
+      row.append(label, forget);
+      return row;
+    }));
     $('aiAccounts').replaceChildren(...saved.length
       ? [...saved.map(a => button(`Continue with ChatGPT as ${a.label}`, a.id)), button('Use another account')]
       : [button('Continue with ChatGPT')]);
@@ -315,17 +334,21 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
   };
   $('aiCancel').onclick = () => service.cancel().then(refresh).catch(error => say(error.message));
   $('aiSwitch').onclick = () => signIn();
-  $('aiSignOut').onclick = async () => {
+  async function endSession(action) {
     try {
       stop();
-      const { revoked } = await service.logout();
+      const { revoked } = await action();
       say('');
       await refresh();
       if (!revoked) toast('Signed out here, but OpenAI did not confirm it. You can disconnect Margin in ChatGPT settings.');
     } catch (error) { say(error.message); }
-  };
+  }
+  $('aiSignOut').onclick = () => endSession(service.logout);
+  $('aiLogoutAll').onclick = () => endSession(service.logoutAll);
   void ready.then(async found => {
     if (!(service = found)) return;
+    $('aiPanel').hidden = false;
+    $('aiSignedOut').hidden = true;
     await refresh();
   }).catch(error => say(error.message));
   return { stop, questionChanged, attach(target) { panel = target; } };

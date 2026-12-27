@@ -60,6 +60,8 @@ export async function connectLibrary() {
       login: account => post('chatgpt/login', { account }),
       cancel: () => post('chatgpt/cancel'),
       logout: () => post('chatgpt/logout'),
+      logoutAll: () => post('chatgpt/logout-all'),
+      forget: account => post('chatgpt/forget', { account }),
       /** Calls onText with each piece of the answer and onPicture with each picture found; resolves with its token count, if known, once complete. */
       async ask(request, { signal, onText, onPicture, onNotice }) {
         const response = await call('chatgpt/ask', { method: 'POST', body: JSON.stringify(request), signal });

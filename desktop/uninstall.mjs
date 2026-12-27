@@ -75,24 +75,27 @@ export function isOwn(path, { id, name, packageName, dataDir }) {
 
 /** Runs after Margin has quit: waits for it, then deletes. Paths are arguments, never code. */
 const FINISH = `
-pid="$1"; id="$2"; how="$3"; app="$4"; shift 4
+pid="$1"; id="$2"; how="$3"; app="$4"; key="$5"; shift 5
 n=0; while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 300 ]; do sleep 0.2; n=$((n+1)); done
 kill -0 "$pid" 2>/dev/null && exit 1
 sleep 1
 [ "$(uname)" = Darwin ] && defaults delete "$id" >/dev/null 2>&1
+# The key that protected the ChatGPT sign-in; Electron names it after the app.
+[ "$(uname)" = Darwin ] && [ -n "$key" ] && security delete-generic-password -s "$key Safe Storage" -a "$key Key" >/dev/null 2>&1
 case "$how" in
   delete) [ "$(uname)" = Darwin ] && /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app" >/dev/null 2>&1; rm -rf -- "$app" ;;
   package) pkexec sh -c 'dpkg --purge "$1" || rpm -e "$1"' sh "$app" ;;
 esac
 for round in 1 2; do for path in "$@"; do rm -rf -- "$path"; done; sleep 1; done
 `;
-/** Starts the clean-up; Margin must quit right after. */
-export function startRemoval(plan, { pid = process.pid } = {}) {
+/** Starts the clean-up; Margin must quit right after.
+ *  @param key the app name under which macOS keeps a Keychain key, if this copy uses one */
+export function startRemoval(plan, { pid = process.pid, key = "" } = {}) {
   const options = { detached: true, stdio: "ignore", cwd: process.platform === "win32" ? tmpdir() : "/", windowsHide: true };
   // The Windows uninstaller also removes Margin's folders (desktop/installer.nsh).
   if (plan.how === "uninstaller") return spawn(plan.app, ["/S"], options).unref();
   if (process.platform === "win32") return void Promise.all(plan.paths.map(path => rm(path, { recursive: true, force: true }).catch(() => {})));
   // The clean environment keeps this helper independent of the app it deletes.
-  return spawn("/bin/sh", ["-c", FINISH, "margin-uninstall", String(pid), plan.id, plan.how, plan.app || "", ...plan.paths],
+  return spawn("/bin/sh", ["-c", FINISH, "margin-uninstall", String(pid), plan.id, plan.how, plan.app || "", key, ...plan.paths],
     { ...options, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: homedir(), DISPLAY: process.env.DISPLAY || "", WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY || "", XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || "", XAUTHORITY: process.env.XAUTHORITY || "", DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS || "" } }).unref();
 }

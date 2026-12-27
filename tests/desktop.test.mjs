@@ -214,6 +214,18 @@ test('on a Mac everything the system keeps for Margin is found, and nothing of i
   for (const path of ours) assert.ok(!existsSync(path), path);
   for (const path of others) assert.equal(await readFile(path, 'utf8'), 'someone else', path);
 });
+test('uninstalling takes Margin’s own Keychain key along, and only when told to', { skip: process.platform !== 'darwin' }, async t => {
+  const home = await scratch(t), names = ['gone', 'kept'].map(n => `MarginTest${process.pid}${n}`);
+  const item = name => ['-s', `${name} Safe Storage`, '-a', `${name} Key`], security = (...args) => execFileSync('/usr/bin/security', args, { stdio: 'ignore' });
+  const there = name => { try { security('find-generic-password', ...item(name)); return true; } catch { return false; } };
+  t.after(() => { for (const name of names) if (there(name)) security('delete-generic-password', ...item(name)); });
+  for (const name of names) security('add-generic-password', ...item(name), '-w', 'x');
+  const plan = { paths: [join(home, 'Margin Desktop')], id: 'io.github.vandit2209.margin.test', how: 'none', app: null };
+  startRemoval(plan, { pid: 2 ** 22 - 3 });
+  startRemoval(plan, { pid: 2 ** 22 - 3, key: names[0] });
+  for (let i = 0; i < 40 && there(names[0]); i++) await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(names.map(there), [false, true]);
+});
 test('an app that is not ours, on a disk image, or shared by another program is not deleted', { skip: process.platform === 'win32' }, async t => {
   const home = await scratch(t), dataDir = join(home, 'a/Margin Desktop'), app = join(home, 'Applications/Margin.app');
   await put(join(app, 'Contents/Info.plist'), '<string>com.other.margin</string>');

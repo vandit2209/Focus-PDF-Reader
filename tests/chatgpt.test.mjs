@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { credentials, desktopProtection, keyProtection } from '../scripts/credentials.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLibrary } from '../scripts/library.mjs';
 import { createChatGPT, readEvents } from '../scripts/chatgpt.mjs';
 import { fakeOpenAI, found, png } from './fake-openai.mjs';
-async function setup(t) {
+async function setup(t, protection) {
+  const vault = keyProtection(randomBytes(32));
+  protection ??= () => vault;
   const dataDir = await mkdtemp(join(tmpdir(), 'margin-gpt-')), fake = fakeOpenAI();
   const loaded = [], picture = async url => { loaded.push(url); if (/broken/.test(url)) throw Error('no'); return { type: 'image/png', bytes: png(2, 2) }; };
-  const make = () => createChatGPT({ dataDir, fetch: fake.fetch, picture });
+  const make = () => createChatGPT({ dataDir, fetch: (...args) => fake.fetch(...args), picture, protection });
   let gpt = make(), library;
   const server = http.createServer((req, res) => library.handle(req, res, new URL(req.url, 'http://x').pathname));
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -21,7 +25,7 @@ async function setup(t) {
   const call = (path, body, headers = {}) => fetch(`${origin}/api/chatgpt/${path}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { origin, 'x-margin-token': library.token, ...headers } });
   const signIn = async (account, clientId) => { const { url } = await gpt.login(account); return { url: new URL(url), reply: await fetch(fake.approve(url, clientId)) }; };
   return { fake, loaded, call, signIn, get gpt() { return gpt; }, restart() { gpt = make(); start(); },
-    saved: async () => JSON.parse(await readFile(join(dataDir, 'chatgpt.json'), 'utf8')), file: join(dataDir, 'chatgpt.json') };
+    saved: () => credentials(dataDir, protection).read(), file: join(dataDir, 'chatgpt.json') };
 }
 const question = { question: 'What does it bound?', sentence: 'A lower bound.', title: 'a.pdf', pages: [{ number: 2, text: 'Page two.' }], model: 'big' };
 const lines = async response => (await response.text()).trim().split('\n').map(line => JSON.parse(line));
@@ -41,6 +45,86 @@ test('first sign-in registers, verifies, stores privately and survives a restart
   assert.deepEqual(JSON.parse(text).accounts, [{ id: 'oaiapp_1', label: 'reader@example.com' }]);
   assert.equal(JSON.parse(text).signedIn, true);
   assert.doesNotMatch(text, /access-0|refresh-0|eyJ/, 'the page never receives tokens');
+  assert.doesNotMatch(await readFile(s.file, 'utf8'), /reader@example|access-0|refresh-0|idToken|user-1/);
+  const returning = await s.gpt.login('oaiapp_1');
+  assert.doesNotMatch(returning.url, /login_hint|id_token_hint|access-0|refresh-0/);
+});
+test('a legacy file migrates once, drops ID tokens and survives a locked restart', async t => {
+  const vault = keyProtection(randomBytes(32));
+  let locked = false;
+  const s = await setup(t, () => locked ? null : vault);
+  await s.signIn();
+  const record = await s.saved();
+  record.accounts[0].idToken = 'legacy-id';
+  await writeFile(s.file, JSON.stringify(record));
+  s.restart();
+  const statuses = await Promise.all([s.gpt.status(), s.gpt.status()]);
+  assert.ok(statuses.every(status => status.signedIn && status.storage === 'protected'));
+  const encrypted = await readFile(s.file, 'utf8');
+  assert.doesNotMatch(encrypted, /refresh-0|access-0|legacy-id|reader@example/);
+  const plaintext = vault.decrypt(Buffer.from(JSON.parse(encrypted).encrypted, 'base64'));
+  assert.doesNotMatch(plaintext, /legacy-id|idToken/);
+  assert.equal(JSON.parse(plaintext).accounts[0].refreshToken, 'refresh-0');
+  locked = true;
+  s.restart();
+  assert.equal((await s.gpt.status()).storage, 'locked');
+  await s.signIn(undefined, 'other');
+  await s.gpt.logout();
+  assert.equal(await readFile(s.file, 'utf8'), encrypted);
+  locked = false;
+  s.restart();
+  assert.equal((await s.gpt.status()).active, 'oaiapp_1');
+});
+test('unavailable secure storage and Linux basic_text keep new sessions in memory', async t => {
+  const insecure = desktopProtection({ isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'basic_text' }, 'linux');
+  const s = await setup(t, insecure);
+  await s.signIn();
+  assert.equal((await s.gpt.status()).storage, 'session');
+  assert.equal((await s.gpt.status()).signedIn, true);
+  await assert.rejects(stat(s.file), { code: 'ENOENT' });
+  s.restart();
+  assert.equal((await s.gpt.status()).signedIn, false);
+});
+test('a failed migration or corrupted record is never overwritten', async t => {
+  const s = await setup(t, () => ({ encrypt() { throw Error('internal details'); } }));
+  for (const original of ['{', JSON.stringify({ hostId: 'test', accounts: [] })]) {
+    await writeFile(s.file, original);
+    await assert.rejects(s.gpt.status(), { status: 503 });
+    assert.equal(await readFile(s.file, 'utf8'), original);
+  }
+});
+test('failed revocation and failed storage leave Forget retryable', async t => {
+  const vault = keyProtection(randomBytes(32));
+  const s = await setup(t, () => vault);
+  await s.signIn();
+  const { encrypt } = vault;
+  let attempts = 0;
+  s.fake.fetch = async () => { attempts++; return new Response(null, { status: 503 }); };
+  vault.encrypt = () => { throw Error('locked'); };
+  const forget = () => s.call('forget', { account: 'oaiapp_1' });
+  assert.equal((await forget()).status, 503);
+  assert.equal((await s.gpt.status()).signedIn, true);
+  assert.equal((await s.saved()).accounts.length, 1);
+  vault.encrypt = encrypt;
+  assert.deepEqual(await (await forget()).json(), { revoked: false });
+  assert.equal(attempts, 4);
+  s.restart();
+  assert.deepEqual((await s.gpt.status()).accounts, []);
+});
+test('forget removes just the chosen registration and sign out all clears inactive sessions', async t => {
+  const s = await setup(t);
+  for (const id of ['one', 'two', 'three']) await s.signIn(undefined, id);
+  assert.equal((await s.call('forget', {})).status, 400);
+  assert.equal((await s.call('forget', { account: 'two' })).status, 200);
+  assert.equal((await s.gpt.status()).active, 'three');
+  assert.deepEqual((await s.saved()).accounts.map(a => a.clientId), ['one', 'three']);
+  assert.deepEqual(await (await s.call('logout-all', {})).json(), { revoked: true });
+  assert.deepEqual(s.fake.requests.filter(r => r.pathname.endsWith('/revoke')).map(r => r.form.client_id).sort(), ['one', 'three', 'two']);
+  s.restart();
+  assert.equal((await s.gpt.status()).signedIn, false);
+  assert.doesNotMatch(JSON.stringify(await s.saved()), /accessToken|refreshToken|idToken/);
+  await s.gpt.forget();
+  await assert.rejects(stat(s.file), { code: 'ENOENT' });
 });
 test('forged, misdirected or mismatched sign-ins are refused', async t => {
   const s = await setup(t);
@@ -69,7 +153,7 @@ test('signing out revokes and clears tokens; signing in again reuses the registr
   const { hostId } = await s.saved();
   assert.deepEqual(await s.gpt.logout(), { revoked: true });
   assert.equal(s.fake.requests.at(-1).form.token, 'refresh-0');
-  assert.doesNotMatch(await readFile(s.file, 'utf8'), /access-0|refresh-0|idToken/);
+  assert.doesNotMatch(JSON.stringify(await s.saved()), /access-0|refresh-0|idToken/);
   const { url } = await s.signIn('oaiapp_1');
   assert.equal(url.searchParams.get('client_id'), 'oaiapp_1');
   assert.equal(url.searchParams.has('agent_name_hint'), false);
