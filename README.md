@@ -16,7 +16,7 @@ A plain HTML, CSS, and JavaScript PDF reader. Reading works offline without an a
 | **Ask Claude** by copying a prompt or attaching a PDF with page images | Yes | Yes | Yes |
 | **Ask ChatGPT** inside Margin, with your own account | Yes | Yes | No |
 | Works without internet (except the AI features) | Yes | Yes | No, it needs internet to open |
-| New versions | Updates itself; the Debian package is installed by hand | Download the project again or run `git pull` | Always the newest |
+| New versions | Updates itself, on a Mac usually with a small download; the Debian package is installed by hand | Download the project again or run `git pull` | Always the newest |
 
 ## Get the app
 
