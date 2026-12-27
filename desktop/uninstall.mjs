@@ -80,8 +80,8 @@ n=0; while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 300 ]; do sleep 0.2; n=$((n+
 kill -0 "$pid" 2>/dev/null && exit 1
 sleep 1
 [ "$(uname)" = Darwin ] && defaults delete "$id" >/dev/null 2>&1
-# The key that protected the ChatGPT sign-in; Electron names it after the app.
-[ "$(uname)" = Darwin ] && [ -n "$key" ] && security delete-generic-password -s "$key Safe Storage" -a "$key Key" >/dev/null 2>&1
+# The key that protected the ChatGPT sign-in; see scripts/credentials.mjs.
+[ "$(uname)" = Darwin ] && [ -n "$key" ] && security delete-generic-password -s "$key" -a ChatGPT >/dev/null 2>&1
 case "$how" in
   delete) [ "$(uname)" = Darwin ] && /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app" >/dev/null 2>&1; rm -rf -- "$app" ;;
   package) pkexec sh -c 'dpkg --purge "$1" || rpm -e "$1"' sh "$app" ;;
@@ -89,7 +89,7 @@ esac
 for round in 1 2; do for path in "$@"; do rm -rf -- "$path"; done; sleep 1; done
 `;
 /** Starts the clean-up; Margin must quit right after.
- *  @param key the app name under which macOS keeps a Keychain key, if this copy uses one */
+ *  @param key the name of its Keychain key on a Mac, if this copy uses one */
 export function startRemoval(plan, { pid = process.pid, key = "" } = {}) {
   const options = { detached: true, stdio: "ignore", cwd: process.platform === "win32" ? tmpdir() : "/", windowsHide: true };
   // The Windows uninstaller also removes Margin's folders (desktop/installer.nsh).

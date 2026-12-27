@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { credentials, desktopProtection, keyProtection } from '../scripts/credentials.mjs';
+import { execFileSync } from 'node:child_process';
+import { credentials, desktopProtection, keychainItem, keychainProtection, keyProtection } from '../scripts/credentials.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLibrary } from '../scripts/library.mjs';
@@ -74,6 +75,19 @@ test('a legacy file migrates once, drops ID tokens and survives a locked restart
   locked = false;
   s.restart();
   assert.equal((await s.gpt.status()).active, 'oaiapp_1');
+});
+test('on a Mac the key is kept in Keychain once, and read again without asking', { skip: process.platform !== 'darwin' }, async t => {
+  const service = `margin.test.${process.pid}`, security = command => execFileSync('/usr/bin/security', [command, ...keychainItem(service)], { stdio: 'ignore' });
+  t.after(() => { try { security('delete-generic-password'); } catch {} });
+  const open = keychainProtection(service);
+  await assert.rejects(async () => open(false), 'a missing key is not silently replaced');
+  const saved = (await open(true)).encrypt('refresh-0');
+  assert.doesNotMatch(saved.toString('latin1'), /refresh-0/);
+  const started = Date.now(); // A password prompt would wait for the reader.
+  for (const creating of [true, false]) assert.equal((await keychainProtection(service)(creating)).decrypt(saved), 'refresh-0');
+  assert.ok(Date.now() - started < 5000);
+  security('delete-generic-password');
+  await assert.rejects(async () => open(false));
 });
 test('unavailable secure storage and Linux basic_text keep new sessions in memory', async t => {
   const insecure = desktopProtection({ isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'basic_text' }, 'linux');

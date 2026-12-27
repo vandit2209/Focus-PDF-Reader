@@ -9,6 +9,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mayRequest } from '../desktop/bridge.mjs';
 import { createReplacer } from '../desktop/replace.mjs';
+import { keychainItem } from '../scripts/credentials.mjs';
 import { isOwn, planRemoval, startRemoval } from '../desktop/uninstall.mjs';
 import { cleanVersion, createUpdates, isNewer, pickInstaller } from '../desktop/updates.mjs';
 
@@ -216,7 +217,7 @@ test('on a Mac everything the system keeps for Margin is found, and nothing of i
 });
 test('uninstalling takes Margin’s own Keychain key along, and only when told to', { skip: process.platform !== 'darwin' }, async t => {
   const home = await scratch(t), names = ['gone', 'kept'].map(n => `MarginTest${process.pid}${n}`);
-  const item = name => ['-s', `${name} Safe Storage`, '-a', `${name} Key`], security = (...args) => execFileSync('/usr/bin/security', args, { stdio: 'ignore' });
+  const item = name => keychainItem(name), security = (...args) => execFileSync('/usr/bin/security', args, { stdio: 'ignore' });
   const there = name => { try { security('find-generic-password', ...item(name)); return true; } catch { return false; } };
   t.after(() => { for (const name of names) if (there(name)) security('delete-generic-password', ...item(name)); });
   for (const name of names) security('add-generic-password', ...item(name), '-w', 'x');

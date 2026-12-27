@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createChatGPT } from "../scripts/chatgpt.mjs";
-import { desktopProtection } from "../scripts/credentials.mjs";
+import { APP_KEY, desktopProtection, keychainProtection } from "../scripts/credentials.mjs";
 import { createLibrary } from "../scripts/library.mjs";
 import { createBridge, HOME, HOST, mayRequest, ORIGIN } from "./bridge.mjs";
 import { createReplacer } from "./replace.mjs";
@@ -29,6 +29,7 @@ app.setName(NAME);
 app.setPath("userData", dataDir);
 if (isWindows) app.setAppUserModelId(ID);
 app.enableSandbox();
+if (isMac) app.commandLine.appendSwitch("use-mock-keychain"); // Chromium needs no Keychain entry of its own, which would bring password prompts; see credentials.mjs.
 // macOS would keep a list of recent PDFs that no app may delete later, not even its own.
 if (isMac && app.isPackaged) systemPreferences.setUserDefault("NSRecentDocumentsLimit", "integer", 0);
 protocol.registerSchemesAsPrivileged([{ scheme: "margin", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -61,7 +62,7 @@ const picker = {
     return filePath || null;
   },
 };
-const protection = trial || app.commandLine.hasSwitch("use-mock-keychain") ? null : desktopProtection(safeStorage);
+const protection = trial ? null : isMac ? keychainProtection(APP_KEY) : desktopProtection(safeStorage);
 const chatgpt = createChatGPT({ dataDir, protection });
 const library = createLibrary({
   dataDir, root, chatgpt, picker, hosts: [HOST], origins: [ORIGIN],
@@ -271,7 +272,7 @@ async function uninstall() {
     });
     if (response !== 1) { removing = false; return; }
     await chatgpt.forget().catch(() => {});
-    startRemoval(plan, { key: protection ? NAME : "" }); // Tests must not touch the reader's own key.
+    startRemoval(plan, { key: protection ? APP_KEY : "" }); // Tests must not touch the reader's own key.
     quitting = true;
     for (const { win } of pages.values()) win.destroy();
     app.exit(0); // At once: nothing may be written to the folders from here on.

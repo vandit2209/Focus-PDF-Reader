@@ -3,8 +3,11 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, lstat } from "node:fs/promises";
 import { join } from "node:path";
 
-// The local server runs without Electron or installed npm dependencies. Only a
-// random wrapping key goes to Keychain. Never put a secret on the command line.
+// Only a random wrapping key goes to Keychain. Never put a secret on the command line.
+// macOS's own tool stores and reads it, for the app too: Margin has no paid Apple signature,
+// so with Electron's safeStorage macOS would ask for the Mac password after every update.
+// The file alone is then useless, for example in a backup. A program that runs as this user
+// and asks Keychain for this very key could still get it.
 function security(args, input = "") {
   return new Promise((resolve, reject) => {
     const child = execFile("/usr/bin/security", args, { timeout: 60000 }, (error, stdout) => {
@@ -16,17 +19,19 @@ function security(args, input = "") {
   });
 }
 
-export function localProtection() {
+export const APP_KEY = "io.github.vandit2209.margin", LOCAL_KEY = `${APP_KEY}.local`;
+export const keychainItem = service => ["-s", service, "-a", "ChatGPT"];
+
+export function keychainProtection(service) {
   if (process.platform !== "darwin") return null;
-  const service = "io.github.vandit2209.margin.local";
   return async creating => {
-    const args = ["find-generic-password", "-s", service, "-a", "ChatGPT"];
+    const args = ["find-generic-password", ...keychainItem(service)];
     if (creating) {
       try { await security(args); }
       catch {
         // Don't replace an existing key if another server created it first.
         const key = randomBytes(32).toString("hex");
-        await security(["-i"], `add-generic-password -s ${service} -a ChatGPT -T "" -w ${key}\n`);
+        await security(["-i"], `add-generic-password -s ${service} -a ChatGPT -T /usr/bin/security -w ${key}\n`);
       }
     }
     const hex = await security([...args, "-w"]);
