@@ -33,7 +33,7 @@ These warnings appear only after a download from a browser. Only download Margin
 
 - **Your marks travel in the PDF.** Highlights, underlines, notes, questions, answers and pictures are saved into the same file as you go. Open that file on the [website](https://vandit2209.github.io/Focus-PDF-Reader/), or send it to someone who has Margin, and they are all there. The website shows the file you give it, so choose it again after changing it in the app. Signed and password-protected PDFs cannot be changed; their marks stay in Margin until you save a copy (signed) or export your notes.
 - **Ask ChatGPT** works as described [below](#ask-chatgpt-optional), with your own account.
-- **Updates.** Margin asks GitHub for the newest version when it starts and twice a day; **App settings** has a button to check and a switch to stop this. Windows and the AppImage update themselves when you agree or quit. So does the Mac app (from version 1.2.1): it downloads the new version, checks it against the fingerprint published with it, takes its place when you choose **Restart to update** or quit, and opens your PDFs again. With the Debian package, or if your account may not change the Applications folder, Margin downloads and checks it and opens it for you to install.
+- **Updates.** Margin asks GitHub for the newest version when it starts and twice a day; **App settings** has a button to check and a switch to stop this. Windows and the AppImage update themselves when you agree or quit. So does the Mac app (from version 1.2.1): it downloads the new version (from 1.2.7 on, usually only the parts that changed), checks it against the fingerprint published with it, takes its place when you choose **Restart to update** or quit, and opens your PDFs again. With the Debian package, or if your account may not change the Applications folder, Margin downloads and checks it and opens it for you to install.
 - **Uninstall.** **App settings → Uninstall Margin…** (also in the Margin or Help menu) removes the app, its settings, reading places, shortcuts, ChatGPT sign-in and safety copies. Your PDFs stay where they are, with their marks. Before that it lists any PDF whose marks exist only in Margin. On a Mac the system may keep an empty record of the app's recent files that no app is allowed to delete.
 - **Safety.** Pages, PDFs and answers run in Chromium's sandbox without access to your computer or the network, and the app opens no port, except briefly while you sign in to ChatGPT.
 
@@ -190,7 +190,7 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `desktop/main.mjs`: the app: windows, menus, dialogs, opening PDFs from the system, and its safety rules.
 - `desktop/preload.cjs`, `dist/desktop.js`: the few things the page can ask of the app, and its settings panel.
 - `desktop/bridge.mjs`: gives the app's page its files without a server, and refuses every other address.
-- `desktop/updates.mjs`, `desktop/replace.mjs`, `desktop/uninstall.mjs`, `desktop/installer.nsh`: new versions and complete removal.
+- `desktop/updates.mjs`, `desktop/replace.mjs`, `desktop/pieces.mjs`, `desktop/uninstall.mjs`, `desktop/installer.nsh`: new versions and complete removal.
 - `desktop/electron-builder.yml`, `.github/workflows/app.yml`: how the installers are made.
 - `dist/demo.html`: the closed-off frame for interactive demos in answers.
 - `scripts/sample.mjs`: regenerates the built-in sample using pdf-lib.

@@ -231,7 +231,7 @@ async function updateAction(action) {
     try { replacer.swap(); }
     catch {
       updates.handOver();
-      void dialog.showMessageBox(...over(), { type: "warning", message: "macOS did not let Margin replace itself.", detail: "Nothing has changed. Choose Install to open the new version, then drag it onto Applications." });
+      void dialog.showMessageBox(...over(), { type: "warning", message: "macOS did not let Margin replace itself.", detail: "Nothing has changed. In App settings, choose Download or Install to open the new version, then drag it onto Applications." });
       return;
     }
   }

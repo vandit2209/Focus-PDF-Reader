@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,7 @@ import { join, normalize } from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mayRequest } from '../desktop/bridge.mjs';
+import { readIndex } from '../desktop/pieces.mjs';
 import { createReplacer } from '../desktop/replace.mjs';
 import { keychainItem } from '../scripts/credentials.mjs';
 import { isOwn, planRemoval, startRemoval } from '../desktop/uninstall.mjs';
@@ -139,6 +141,60 @@ test('on a Mac the new version takes the old one’s place; anything odd leaves 
   assert.deepEqual(await readdir(folder), ['image']);
   assert.ok(!execFileSync('mount', { encoding: 'utf8' }).includes(folder));
   execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', app]);
+});
+test('a small update downloads only what changed; anything odd falls back to the whole one', { skip: process.platform !== 'darwin' }, async t => {
+  const base = await realpath(await scratch(t)), engine = randomBytes(40 * 65536 + 123), old = await miniApp(join(base, 'Applications'), '1.0.0'), fresh = await miniApp(join(base, 'new'), '2.0.0');
+  for (const [{ app }, tail] of [[old, 'old end'], [fresh, 'new end']]) {
+    await put(join(app, 'Contents/Resources/engine.bin'), Buffer.concat([engine, Buffer.from(tail)]));
+    await symlink('engine.bin', join(app, 'Contents/Resources/link'));
+    execFileSync('codesign', ['--force', '--sign', '-', app], { stdio: 'ignore' });
+  }
+  const target = join(base, 'Margin-2.0.0-mac');
+  assert.match(execFileSync(process.execPath, ['desktop/pieces.mjs', fresh.app, '2.0.0', target], { encoding: 'utf8' }), /identical/);
+  const dmg = await image(join(base, 'new'), `${target}.dmg`), releases = 'https://github.com/vandit2209/Focus-PDF-Reader/releases/';
+  const data = Object.fromEntries(await Promise.all(['dmg', 'index', 'pieces'].map(async kind => [`Margin-2.0.0-mac.${kind}`, await readFile(`${target}.${kind}`)])));
+  async function update(change = {}) {
+    const served = { ...data, ...change.served }, got = { small: 0, whole: 0 }, folder = await mkdtemp(join(base, 'updates-'));
+    const assets = Object.entries(data).map(([name, bytes]) => ({ name, size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }));
+    const fetch = async (address, { headers }) => {
+      if (address === `${releases}latest`) return new Response(null, { status: 302, headers: { location: `${releases}tag/v2.0` } });
+      if (address.endsWith('/latest.json')) return Response.json({ assets });
+      const bytes = served[address.split('/').at(-1)], range = /^bytes=(\d+)-(\d+)$/.exec(headers.Range || '');
+      if (address.endsWith('.dmg')) got.whole += bytes.length;
+      if (!range || change.noRanges) return new Response(bytes);
+      const part = bytes.subarray(+range[1], +range[2] + 1);
+      got.small += part.length;
+      return new Response(part, { status: 206 });
+    };
+    const replacer = await createReplacer({ program: old.program, id: own.id, folder });
+    const updates = createUpdates({ current: '1.0.0', folder, auto: true, ending: '-mac.dmg', replacer, fetch, tell() {}, keepAuto() {} });
+    await updates.check({ quiet: true });
+    return { updates, got, folder, replacer };
+  }
+  const failed = t.mock.method(console, 'error', () => {});
+  const damaged = Buffer.from(data['Margin-2.0.0-mac.pieces'].map(b => b ^ 1));
+  for (const change of [{ served: { 'Margin-2.0.0-mac.pieces': damaged } }, { served: { 'Margin-2.0.0-mac.index': data['Margin-2.0.0-mac.pieces'] } }, { noRanges: true }]) {
+    const { updates, got } = await update(change);
+    assert.deepEqual([updates.state.phase, updates.state.own, got.whole], ['ready', true, data['Margin-2.0.0-mac.dmg'].length]);
+  }
+  assert.equal(failed.mock.callCount(), 3);
+  const { updates, got, folder, replacer } = await update();
+  assert.deepEqual([updates.state.phase, updates.state.own, updates.file, got.whole], ['ready', true, null, 0]);
+  assert.ok(got.small > 0 && got.small < 3 * 65536, String(got.small));
+  assert.deepEqual(await readdir(folder), ['next']);
+  replacer.swap();
+  execFileSync('diff', ['-r', old.app, fresh.app]);
+  execFileSync('codesign', ['--verify', '--deep', '--strict', old.app]);
+  updates.handOver(); // Refused after all: the whole download is offered.
+  assert.deepEqual([updates.state.phase, updates.state.own], ['available', false]);
+});
+test('a list of pieces cannot reach outside the new app', () => {
+  const list = change => gzipSync(JSON.stringify({ format: 1, version: '2.0.0', pieces: [['a'.repeat(64), 0, 9]], entries: [{ path: 'Contents/a', size: 3, run: false, pieces: [0] }], ...change }));
+  assert.equal(readIndex(list(), '2.0.0').entries.length, 1);
+  assert.throws(() => readIndex(list(), '2.0.1'));
+  for (const path of ['../a', '/etc/a', 'Contents/../../a', 'Contents/./a', 'Contents', 'Contents/a\0', 'Other/a', 5]) assert.throws(() => readIndex(list({ entries: [{ path, size: 3, pieces: [0] }] }), '2.0.0'), String(path));
+  for (const to of ['/etc', '../../outside', '../..', 5]) assert.throws(() => readIndex(list({ entries: [{ path: 'Contents/a', to }] }), '2.0.0'), String(to));
+  for (const entry of [{ size: 3, pieces: [1] }, { size: 3, pieces: [-1] }, { size: 3, pieces: [] }, { size: 3e9, pieces: [0] }]) assert.throws(() => readIndex(list({ entries: [{ path: 'Contents/a', ...entry }] }), '2.0.0'));
 });
 test('a Mac app that may not be replaced is left to its reader', { skip: process.platform !== 'darwin' || process.getuid() === 0 }, async t => {
   const base = await realpath(await scratch(t)), { program, app } = await miniApp(join(base, 'Applications'), '1.0.0'), folder = join(base, 'updates');
