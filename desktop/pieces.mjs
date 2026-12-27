@@ -5,7 +5,7 @@
  *  Making them: node desktop/pieces.mjs <Margin.app> <version> <…/Margin-1.2.3-mac> */
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { dirname, join, normalize } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { deflateRaw, gunzipSync, gzipSync, inflateRaw } from "node:zlib";
@@ -71,12 +71,12 @@ export async function makePieces(app, version, target) {
 /** Reads an index and refuses anything that could write outside the new app. */
 export function readIndex(bytes, version) {
   const index = JSON.parse(gunzipSync(bytes, { maxOutputLength: 50e6 })), whole = n => Number.isSafeInteger(n) && n >= 0;
-  const inside = path => typeof path === "string" && path.startsWith("Contents/") && !/[\0\\]/.test(path) && normalize(path) === path && !path.endsWith("/");
+  const inside = path => typeof path === "string" && path.startsWith("Contents/") && !/[\0\\]/.test(path) && posix.normalize(path) === path && !path.endsWith("/");
   let total = 0;
   const fine = index.format === 1 && index.version === version && Array.isArray(index.pieces) && Array.isArray(index.entries)
     && index.pieces.every(([hash, offset, length]) => /^[0-9a-f]{64}$/.test(hash) && whole(offset) && whole(length) && length > 0 && length < 2 * PIECE)
     && index.entries.every(e => inside(e.path) && (e.folder === true
-      || (e.to !== undefined ? typeof e.to === "string" && !e.to.startsWith("/") && inside(normalize(join(dirname(e.path), e.to)))
+      || (e.to !== undefined ? typeof e.to === "string" && !e.to.startsWith("/") && inside(posix.join(posix.dirname(e.path), e.to))
         : whole(e.size) && (total += e.size) < MOST_APP && Array.isArray(e.pieces) && e.pieces.length === Math.ceil(e.size / PIECE) && e.pieces.every(p => whole(p) && p < index.pieces.length))));
   if (!fine) throw Error("Not a list of pieces");
   return index;
