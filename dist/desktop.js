@@ -12,13 +12,13 @@ export function createDesktop({ open, leave, command, toast, folder }) {
 
   const name = () => `Margin ${state.latest}`;
   function describe() {
-    const { phase, progress, current, own, message } = state;
+    const { phase, progress, current, own, message, size } = state, much = size ? ` (${size < 1e6 ? 'under 1' : Math.round(size / 1e6)} MB)` : '';
     return {
       idle: [`You have version ${current}.`, 'Check for updates', 'check'],
       checking: ['Looking for a new version…', 'Checking…', null],
       none: [`You have version ${current}, the newest.`, 'Check again', 'check'],
       available: [`${name()} is available. You have ${current}.`, own ? 'Update' : `Download ${name()}`, 'download'],
-      downloading: [progress < 100 ? `Downloading ${name()}… ${progress}%` : `Checking ${name()}…`, 'Downloading…', null],
+      downloading: [progress < 100 ? `Downloading ${name()}${much}… ${progress}%` : `Checking ${name()}…`, 'Downloading…', null],
       ready: [`${name()} is ready.`, own ? 'Restart to update' : 'Install', 'install'],
       error: [message, 'Try again', state.latest ? 'download' : 'check'],
     }[phase];

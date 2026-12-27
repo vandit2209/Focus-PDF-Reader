@@ -1,7 +1,8 @@
 /** New versions, from the project's GitHub releases.
  *  - Windows and the Linux AppImage replace themselves (electron-updater).
  *  - On a Mac Margin downloads the new version, checks it against the fingerprint published
- *    with it, and takes its place (replace.mjs).
+ *    with it, and takes its place (replace.mjs). Usually only the pieces that changed are
+ *    downloaded (pieces.mjs); the whole disk image is the fallback.
  *  - The Debian package, and a Mac app that may not be replaced, are downloaded and checked
  *    the same way, and the reader installs them.
  *  GitHub's API answers only 60 questions an hour for everyone behind one internet address,
@@ -9,6 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
+import { buildFrom, files, readIndex } from "./pieces.mjs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -41,8 +43,8 @@ export function pickInstaller(assets, ending) {
  *  @param updater electron-updater's autoUpdater, or null
  *  @param replacer from replace.mjs, or null */
 export function createUpdates({ current, folder, auto, keepAuto, tell, ending = null, updater = null, replacer = null, fetch = globalThis.fetch }) {
-  const state = { current, latest: null, phase: "idle", progress: 0, auto, own: Boolean(updater || replacer), message: "" };
-  let installer = null, file = null, working = null;
+  const state = { current, latest: null, phase: "idle", progress: 0, size: 0, auto, own: Boolean(updater || replacer), message: "" };
+  let installer = null, small = null, file = null, working = null;
   const set = changes => { Object.assign(state, changes); tell({ ...state }); };
   /** True when the release has no installer Margin can check, so its page is shown instead. */
   const byHand = () => Boolean(state.latest && !updater && !installer);
@@ -85,13 +87,14 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
     catch { ({ tag, assets } = await askApi()); }
     const version = cleanVersion(tag);
     if (!version || !isNewer(version, current)) return set({ phase: "none", latest: null });
-    installer = null;
+    installer = small = null;
     if (!updater) {
       if (!assets) assets = await filesOf(tag).catch(async () => {
         const release = await askApi().catch(() => null); // Without either, the release's page is shown.
         return release?.tag === tag ? release.assets : null;
       });
       installer = pickInstaller(assets, ending);
+      if (replacer?.assemble) small = [".index", ".pieces"].map(kind => pickInstaller(assets, ending.replace(".dmg", kind)));
     }
     set({ phase: "available", latest: version });
   }
@@ -110,7 +113,7 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
     });
   };
   async function fetchUpdate(quiet) {
-    set({ phase: "downloading", progress: 0, message: "" });
+    set({ phase: "downloading", progress: 0, size: 0, message: "" });
     try {
       if (updater) {
         const found = await updater.checkForUpdates();
@@ -118,6 +121,8 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
         await updater.downloadUpdate();
       } else {
         file = null;
+        if (state.own && small?.every(Boolean) && await fetchPieces().then(() => true, error => { console.error(`Small update: ${error.message}`); return false; })) return set({ phase: "ready" });
+        set({ progress: 0, size: installer?.size ?? 0 });
         const path = await fetchInstaller();
         if (state.own) try { await replacer.prepare(path, state.latest); }
         catch (error) {
@@ -131,6 +136,24 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
       if (quiet) set({ phase: "available" });
       else failed(error.unsafe ? "The download did not match the version on GitHub, so it was deleted." : "The download did not finish. Try again later.");
     }
+  }
+  /** Throws when anything is odd; the whole download then takes over. */
+  async function fetchPieces() {
+    const [list, pieces] = small, options = { headers: { "User-Agent": "Margin" }, signal: AbortSignal.timeout(30 * 60e3) };
+    if (list.size > 5e6) throw Error("Too long a list");
+    const response = await fetch(list.url, options), bytes = Buffer.from(response.ok ? await response.arrayBuffer() : []);
+    if (createHash("sha256").update(bytes).digest("hex") !== list.sha256) throw Error("Not the published list");
+    const index = readIndex(bytes, state.latest);
+    let shown = 0;
+    await replacer.assemble((app, next) => buildFrom({ app, next, index,
+      async load(start, end) {
+        const part = await fetch(pieces.url, { ...options, headers: { ...options.headers, Range: `bytes=${start}-${end - 1}` } });
+        if (part.status !== 206) { await part.body?.cancel(); throw Error(`GitHub answered ${part.status}`); }
+        return Buffer.from(await part.arrayBuffer());
+      },
+      onSize: size => set({ size }),
+      onProgress(part) { const progress = Math.floor(part * 100); if (progress !== shown) set({ progress: shown = progress }); },
+    }), state.latest);
   }
   async function fetchInstaller() {
     if (!installer) throw Error("Nothing to download");
@@ -161,9 +184,9 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
     download: () => state.phase === "available" || state.phase === "error" && state.latest ? alone(() => fetchUpdate(false)) : Promise.resolve(),
     get byHand() { return byHand(); },
     /** The app could not be replaced after all; the reader installs the downloaded file. */
-    handOver: () => set({ own: false }),
+    handOver: () => set({ own: false, ...file ? {} : { phase: "available" } }), // A small update has no file; the whole one is next.
     async setAuto(on) { set({ auto: on }); await keepAuto(on); },
     /** Installers of versions already installed are not kept. */
-    tidy: () => rm(folder, { recursive: true, force: true }),
+    tidy: () => files.rm(folder, { recursive: true, force: true }),
   };
 }

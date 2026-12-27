@@ -47,6 +47,7 @@ jobs:
           npm run app:build -- --mac
           hdiutil attach -nobrowse -mountpoint /tmp/margin release/*.dmg
           cp -R /tmp/margin/Margin.app /Applications/
+          node desktop/pieces.mjs /tmp/margin/Margin.app "$(node -p 'require("./package.json").version')" "$(echo release/*.dmg | sed 's/\.dmg$//')"
           hdiutil detach /tmp/margin
           codesign --verify --deep --strict /Applications/Margin.app
           node tests/packaged.mjs /Applications/Margin.app/Contents/MacOS/Margin "$RUNNER_TEMP/docs"
@@ -98,8 +99,8 @@ jobs:
         run: |
           ls -la files
           # What Margin reads to find and check a new version; see desktop/updates.mjs.
-          (cd files && for f in *.dmg *.deb *.exe *.AppImage; do jq -n --arg name "$f" --argjson size "$(stat -c %s "$f")" --arg digest "sha256:$(sha256sum "$f" | cut -d ' ' -f 1)" '{$name, $size, $digest}'; done) | jq -s '{assets: .}' > latest.json
-          jq -e '.assets | length == 4' latest.json
+          (cd files && for f in *.dmg *.index *.pieces *.deb *.exe *.AppImage; do jq -n --arg name "$f" --argjson size "$(stat -c %s "$f")" --arg digest "sha256:$(sha256sum "$f" | cut -d ' ' -f 1)" '{$name, $size, $digest}'; done) | jq -s '{assets: .}' > latest.json
+          jq -e '.assets | length == 6' latest.json
           mv latest.json files/
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Margin ${GITHUB_REF_NAME#v}" --notes "Draft: installers are attached."
           gh release upload "$GITHUB_REF_NAME" files/* --clobber
