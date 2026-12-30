@@ -202,6 +202,7 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `dist/paper-curl.js`: length-preserving paper bend and projection math.
 - `dist/shortcuts.js`: Every keyboard shortcut, its usual keys, and the screen for changing them.
 - `dist/reading.js`: sentence grouping, range expansion, and keyboard navigation.
+- `dist/word-fit.js`: places words by the widths of the PDF's own glyphs.
 - `dist/highlight-geometry.js`: continuous line bands, baseline grouping, and math-script/fraction coverage.
 - `scripts/serve.mjs`, `scripts/server.mjs`: dependency-free local HTTP server.
 - `scripts/library.mjs`: file access, backups and on-disk records, with its safety rules.

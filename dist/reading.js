@@ -44,27 +44,38 @@ export function nextIndex(index, direction, mode, sentences, count) {
   const [start, end] = focusRange(index, mode, sentences);
   return Math.max(0, Math.min(count - 1, direction > 0 ? end + 1 : start - 1));
 }
-/** Up/down follow visual lines; fall back to sequential navigation at page edges. */
+/** Lines of a page's words, in reading order; a line ends where a column or table cell does. */
+function visualLines(words, page) {
+  const lines = [];
+  let line = null;
+  words.forEach((word, i) => {
+    if (word.page !== page) return;
+    const r = word.rects[0], y = r.y + r.h / 2, last = line && words[line.ids.at(-1)].rects[0];
+    const letter = r.w / word.text.length;
+    if (!last || Math.abs(y - last.y - last.h / 2) > Math.max(r.h, last.h) * 0.65 || r.x < last.x || r.x - last.x - last.w > letter * 6) {
+      line = { ids: [], left: r.x, right: r.x + r.w };
+      lines.push(line);
+    }
+    line.ids.push(i);
+    line.left = Math.min(line.left, r.x);
+    line.right = Math.max(line.right, r.x + r.w);
+  });
+  return lines;
+}
+/** Up/down go to the nearest line above or below in the same column, then on in reading
+ * order: from the foot of a column to the next one. */
 export function verticalIndex(words, index, direction) {
-  const word = words[index],
-    r = word.rects[0];
-  const x = r.x + r.w / 2,
-    y = r.y + r.h / 2;
-  let best = -1,
-    score = Infinity;
-  for (let i = 0; i < words.length; i++) {
-    const candidate = words[i];
-    if (candidate.page !== word.page) continue;
-    const box = candidate.rects[0],
-      dy = (box.y + box.h / 2 - y) * direction;
-    if (dy < Math.max(r.h, box.h) * 0.65) continue;
-    const distance = dy * 8 + Math.abs(box.x + box.w / 2 - x);
-    if (distance < score) {
-      best = i;
-      score = distance;
+  const lines = visualLines(words, words[index].page), own = lines.find(line => line.ids.includes(index));
+  const middle = i => { const r = words[i].rects[0]; return { x: r.x + r.w / 2, y: r.y + r.h / 2, h: r.h }; };
+  const from = middle(index), found = [];
+  for (const line of lines) {
+    if (line === own || line.right <= own.left || line.left >= own.right) continue;
+    for (const id of line.ids) {
+      const to = middle(id), dy = (to.y - from.y) * direction;
+      if (dy >= Math.max(from.h, to.h) * 0.65) found.push({ id, dy, dx: Math.abs(to.x - from.x), h: to.h });
     }
   }
-  return best < 0
-    ? Math.max(0, Math.min(words.length - 1, index + direction))
-    : best;
+  if (!found.length) return Math.max(0, Math.min(words.length - 1, index + direction));
+  const nearest = found.reduce((a, b) => b.dy < a.dy ? b : a);
+  return found.filter(f => f.dy - nearest.dy < nearest.h * 0.65).reduce((a, b) => b.dx < a.dx ? b : a).id;
 }

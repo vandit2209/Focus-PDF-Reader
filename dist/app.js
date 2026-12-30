@@ -13,6 +13,7 @@ import { connectLibrary } from "./local-files.js";
 import { createDesktop } from "./desktop.js";
 import { marksJob } from "./marks-client.js";
 import { placeMarker } from "./marker-layout.js";
+import { charStops, collectWidths } from "./word-fit.js";
 import { createImageStore, IMAGE_TYPES } from "./image-store.js";
 import { createAskPanel } from "./ask-panel.js";
 import { createAssistant } from "./assistant.js";
@@ -1296,7 +1297,7 @@ $("searchNext").onclick = () => void stepHit(1);
 /** Words of any page, laid out off screen when the page is not in memory. */
 async function pageWords(i, generation) {
   const p = state.pages[i];
-  if (p.loaded) return p;
+  if (p.loaded) { await p.fitted; return p; }
   const pdfPage = await state.pdf.getPage(i + 1);
   const viewport = pdfPage.getViewport({ scale: 1.35 });
   const host = document.createElement('div'), inner = document.createElement('div'), layer = document.createElement('div');
@@ -1317,6 +1318,7 @@ async function pageWords(i, generation) {
     const copy = { number: i + 1, viewport, inner, width: viewport.width, height: viewport.height, words: [] };
     extractWords(copy, textLayer, source);
     state.counts[i] = copy.words.length;
+    await fitWords(copy, pdfPage, source).catch(() => {});
     return copy;
   } finally {
     host.remove();
@@ -1748,6 +1750,36 @@ function extractWords(p, textLayer, content) {
     }
   }
 }
+const glyphWidths = new WeakMap(); // Per open PDF: the widths seen so far, by font.
+/** Moves words to where the PDF's own font puts them. */
+async function fitWords(p, pdfPage, content) {
+  const { pdf } = state, items = content.items.filter(item => typeof item.str === 'string');
+  if (!glyphWidths.has(pdf)) glyphWidths.set(pdf, new Map());
+  const fonts = glyphWidths.get(pdf), runs = new Map();
+  for (const word of p.words) if (word.horizontal && word.rects.length === 1) {
+    if (!runs.has(word.item)) runs.set(word.item, []);
+    runs.get(word.item).push(word);
+  }
+  const waiting = [];
+  function fit([id, words]) {
+    const { str, transform, width, fontName, dir } = items[id];
+    const [a, b,,, x] = pdfjs.Util.transform(p.viewport.transform, transform);
+    if (dir !== 'ltr' || a <= 0) return true;
+    const length = width * p.viewport.scale, stops = charStops(str, fonts.get(fontName), length / Math.hypot(a, b));
+    if (!stops) return false;
+    for (const { start, text, rects: [r] } of words) {
+      r.x = (x + stops[start] * length) / p.width;
+      r.w = (stops[start + text.length] - stops[start]) * length / p.width;
+    }
+    return true;
+  }
+  for (const run of runs) if (!fit(run)) waiting.push(run);
+  // Fonts come back on page after page, so most pages need not be read again for this.
+  if (waiting.length) {
+    collectWidths(await pdfPage.getOperatorList(), pdfjs.OPS, fonts);
+    waiting.forEach(fit);
+  }
+}
 function hitWord(p, event) {
   const bounds = p.inner.getBoundingClientRect(),
     x = (event.clientX - bounds.left) / bounds.width,
@@ -1912,6 +1944,10 @@ async function loadPage(p, generation) {
   if (generation !== state.generation) return;
   extractWords(p, p.textLayer, content);
   state.counts[p.number - 1] = p.words.length;
+  // The page is usable meanwhile; words settle by a pixel or so when their widths are known.
+  p.fitted = fitWords(p, pdfPage, content).catch(() => {}).then(() => {
+    if (generation === state.generation && p.shell && state.ready && !state.navigating) paint();
+  });
   if (growTextBox(p) && !state.navigating) layoutPages();
   if (!p.words.length) {
     const message = document.createElement('div');
