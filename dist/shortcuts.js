@@ -32,7 +32,7 @@ export const GROUPS = [
     ['nextQuestion', 'Next question', []],
     ['previousQuestion', 'Previous question', []],
     ['askChatGPT', 'Ask ChatGPT / stop', []],
-    ['study', 'Study mode, on / off', []],
+    ['study', 'Study mode (beta), on / off', []],
   ]],
   ['Document', [
     ['search', 'Search the document', ['Mod+f']],

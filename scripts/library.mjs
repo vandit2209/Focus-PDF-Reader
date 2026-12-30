@@ -242,6 +242,16 @@ export function createLibrary({ dataDir = defaultDataDir(), port, hosts = [`127.
       return pipeline(createReadStream(entry.path), res);
     }
     if (kind === "files" && id && method === "PUT") return json(await replaceFile(await entryFor(id), req));
+    // What the reader learns, over all PDFs. Updates are merged here, so that two open papers keep each other's.
+    if (kind === "topics" && !id && ["GET", "POST"].includes(method)) {
+      const update = method === "POST" ? await jsonBody(req) : null;
+      return serially(async () => {
+        const saved = await readFile(at("topics.json"), "utf8").then(JSON.parse).catch(error => { if (error.code === "ENOENT") return null; throw new HttpError(500, "The overview of topics could not be read"); });
+        const all = { v: 1, ...Object.fromEntries(["papers", "sets", "groups"].map(part => [part, { ...saved?.[part], ...update?.[part] }])) };
+        if (update) await writeAtomic(at("topics.json"), JSON.stringify(all));
+        json(all);
+      });
+    }
     // Reading places and marks, and the conversations of Study mode, one file per PDF.
     if ((kind === "state" || kind === "study") && /^[0-9a-f]{8,128}$/.test(id || "")) {
       if (method === "GET") {

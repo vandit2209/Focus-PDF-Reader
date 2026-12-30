@@ -43,14 +43,44 @@ export function readMap(source, passages) {
   };
   return map.gist || map.concepts.length ? map : null;
 }
-const said = turn => ({ read: 'I have read this passage. Explain it.', stuck: 'I am stuck on this passage.', topic: `Explain further: ${turn.ask}`, sentence: `Explain this sentence: ${turn.ask}`, predict: `You asked: ${turn.question} My answer: ${turn.ask}` })[turn.kind] || turn.ask;
-export const saidByReader = said;
+export const saidByReader = turn => ({ read: 'I have read this passage. Explain it.', stuck: 'I am stuck on this passage.', topic: `Explain further: ${turn.ask}`, sentence: `Explain this sentence: ${turn.ask}`, predict: `You asked: ${turn.question} My answer: ${turn.ask}` })[turn.kind] || turn.ask;
+/** Which skill explained it; the first explanations did not say. */
+export const skillOf = version => version.skill || 'original';
+/** The part of a turn that explaining again replaces. */
+const versionOf = ({ text, topics, predict, ideas, signs, verdict, skill, wish, cut }) => ({ text, topics, predict, ideas, signs, verdict, ...(skill ? { skill } : {}), ...(wish ? { wish } : {}), ...(cut ? { cut } : {}) });
 
-const RECENT = 5; // Turns sent word for word; older ones only by name.
+const VERSION = ['text', 'topics', 'predict', 'ideas', 'signs', 'verdict', 'skill', 'wish', 'cut', 'earlier'];
+/** Shows another version. A turn keeps one version per skill in `others`, and the one before it in `earlier`.
+ * Only the version shown is sent to ChatGPT later. */
+export function showVersion(turn, version) {
+  const own = versionOf(turn), from = skillOf(turn), to = skillOf(version), others = { ...turn.others };
+  if (from === to) version = { ...version, earlier: own };
+  else { others[from] = { ...own, ...(turn.earlier ? { earlier: turn.earlier } : {}) }; delete others[to]; }
+  for (const field of VERSION) delete turn[field];
+  Object.assign(turn, version, { others, version: (turn.version || 0) + 1 });
+}
+const stem = word => word.length > 5 ? word.slice(0, 5) : word.replace(/s$/, '');
+/** The words by which a text names an idea, or ''. "Action distribution shift" is also "distributional shift",
+ * and "Bellman backup and Bellman error" is there when either of the two is. */
+export function namedIn(text, name) {
+  const words = part => part.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], parts = name.split(/,|\band\b|\bor\b|\bversus\b|\bvs\b/i).map(words);
+  for (const part of [words(name), ...parts.filter(p => p.length > 1)]) {
+    if (!part.length || (part.length === 1 && part[0].length < 4)) continue;
+    const found = new RegExp(`(?<![\\p{L}\\p{N}])${part.slice(-2).map(w => `${stem(w)}\\p{L}*`).join('[\\s\\-‐–]+')}`, 'iu').exec(text);
+    if (found) return found[0];
+  }
+  return '';
+}
+/** The ideas a passage needs, those it names first. For following the reader; ChatGPT is told of them as in contextFor. */
+export function conceptsAt({ passages, map, at }) {
+  const { id, text } = passages[at], all = (map?.concepts || []).map(c => ({ c, named: Boolean(namedIn(text, c.name)) }));
+  return all.filter(({ c, named }) => named || c.used.includes(id) || c.at === id).sort((a, b) => b.named - a.named).map(({ c }) => c).slice(0, 12);
+}
+export const RECENT = 5; // Turns sent word for word; older ones as notes, or by name until those are written.
 /** Everything ChatGPT is told about passage `at`, besides the question itself. */
-export function contextFor({ passages, turns, map, at }) {
-  const passage = passages[at], place = new Map(passages.map((p, i) => [p.id, i])), lower = passage.text.toLowerCase();
-  const concepts = (map?.concepts || []).filter(c => c.used.includes(passage.id) || c.at === passage.id || lower.includes(c.name.toLowerCase())).slice(0, 12);
+export function contextFor({ passages, turns, notes = [], map, at }) {
+  const passage = passages[at], place = new Map(passages.map((p, i) => [p.id, i]));
+  const lower = passage.text.toLowerCase(), concepts = (map?.concepts || []).filter(c => c.used.includes(passage.id) || c.at === passage.id || lower.includes(c.name.toLowerCase())).slice(0, 12);
   const linked = new Set(), link = i => { if (i !== undefined && i >= 0 && i < at - 1 && linked.size < 3) linked.add(i); };
   // "Equation 2" is about the passage where that equation stands.
   for (const [, n] of passage.text.matchAll(/\b(?:equations?|eqs?\.?)\s*\(?(\d{1,3})/gi))
@@ -58,25 +88,39 @@ export function contextFor({ passages, turns, map, at }) {
   for (const [, kind, n] of passage.text.matchAll(/\b(theorem|lemma|definition|assumption|proposition|corollary)\s+(\d+(?:\.\d+)*)/gi))
     link(passages.findIndex(p => new RegExp(`(?:^|\\n)${kind}\\s+${n.replaceAll('.', '\\.')}\\b`, 'i').test(p.text)));
   for (const concept of concepts) link(place.get(concept.at));
-  const older = turns.slice(0, -RECENT), sections = [...new Set(passages.filter(p => !p.appendix).map(p => p.section).filter(Boolean))];
+  const told = turns.slice(0, -RECENT), ids = new Set(told.map(t => t.id)), fits = notes.filter(n => n.turns.every(id => ids.has(id)));
+  const noted = new Set(fits.flatMap(n => n.turns)), older = told.filter(t => !noted.has(t.id)), sections = [...new Set(passages.filter(p => !p.appendix).map(p => p.section).filter(Boolean))];
   return {
     passage: passage.text, page: passage.page + 1, section: passage.section, sections,
     before: at && !passages[at - 1].caption ? passages[at - 1].text.slice(-1200) : '',
     linked: [...linked].map(i => ({ page: passages[i].page + 1, text: passages[i].text.slice(0, 1500) })),
     map: map ? { gist: map.gist, concepts, symbols: map.symbols.slice(0, 20) } : null,
-    turns: turns.slice(-RECENT).map(t => ({ ask: said(t), answer: t.text })),
+    turns: turns.slice(-RECENT).map(t => ({ ask: saidByReader(t) + (t.wish ? ` (I asked for it this way: ${t.wish})` : ''), answer: t.text })),
+    notes: fits.map(n => n.text),
     covered: [...new Set(older.slice(-60).map(t => ['read', 'stuck'].includes(t.kind) ? `Passage on page ${(passages[place.get(t.passage)]?.page ?? 0) + 1}: ${(passages[place.get(t.passage)]?.text || '').slice(0, 90)}` : t.ask.slice(0, 160)))],
   };
 }
+const LOOKED = 2; // Raised when tricky sentences are chosen in another way, so that they are looked for again.
 const KINDS = ['read', 'stuck', 'topic', 'sentence', 'ask', 'predict'];
 /** A saved record with only known fields; an empty one when there is none. */
 export function readRecord(saved) {
   const list = value => Array.isArray(value) ? value : [];
+  const version = t => ({ ...t, topics: list(t.topics).filter(x => typeof x?.label === 'string'), predict: t.predict?.question ? t.predict : null });
+  const whole = ({ earlier, ...t }) => ({ ...version(t), ...(typeof earlier?.text === 'string' ? { earlier: version(earlier) } : {}) });
   const map = saved?.map && Array.isArray(saved.map.concepts) && Array.isArray(saved.map.symbols) ? saved.map : null;
+  const turns = list(saved?.turns).filter(t => t && KINDS.includes(t.kind) && typeof t.text === 'string' && typeof t.passage === 'string')
+    .map(({ others, ...t }) => {
+      const turn = { ...whole(t), ask: text(t.ask, 4000) }, kept = Object.entries(others && typeof others === 'object' ? others : {}).filter(([, o]) => typeof o?.text === 'string').map(([skill, o]) => [skill, whole(o)]);
+      // Before versions were kept per skill, the other skill's could be the earlier one.
+      if (turn.earlier && skillOf(turn.earlier) !== skillOf(turn)) { kept.push([skillOf(turn.earlier), turn.earlier]); delete turn.earlier; }
+      return kept.length ? { ...turn, others: Object.fromEntries(kept) } : turn;
+    });
+  const ids = new Set(turns.map(t => t.id));
   return { v: 1, rev: Number(saved?.rev) || 0, name: text(saved?.name, 300), started: saved?.started === true, at: text(saved?.at, 40) || null, map,
     done: list(saved?.done).filter(id => typeof id === 'string'),
-    turns: list(saved?.turns).filter(t => t && KINDS.includes(t.kind) && typeof t.text === 'string' && typeof t.passage === 'string')
-      .map(t => ({ ...t, ask: text(t.ask, 4000), topics: list(t.topics).filter(x => typeof x?.label === 'string'), predict: t.predict?.question ? t.predict : null })) };
+    turns,
+    looked: LOOKED, spots: saved?.looked === LOOKED && saved.spots && typeof saved.spots === 'object' ? Object.fromEntries(Object.entries(saved.spots).filter(([, s]) => Array.isArray(s)).map(([id, s]) => [id, s.filter(x => typeof x?.quote === 'string' && typeof x.why === 'string')])) : {},
+    notes: list(saved?.notes).filter(n => typeof n?.text === 'string' && list(n.turns).length && n.turns.every(id => ids.has(id))) };
 }
 /** Saved places as they are now, when the paper is divided differently than before. */
 export function placeOf(passages, id) {

@@ -891,7 +891,7 @@ const ask = createAskPanel({
   },
 });
 // ---- Study mode: the paper passage by passage (study-panel.js)
-let studyQuote = null;
+let studyQuote = null, studySpots = [];
 /** Words of a passage that are on loaded pages, as runs of state.words. */
 function passageRuns({ parts }, within = () => true) {
   const runs = [];
@@ -906,9 +906,19 @@ function paintStudy() {
   const { passage } = study;
   if (!passage) return;
   for (const run of passageRuns(passage)) drawRange(...run, 'passage');
+  const held = parts => word => parts.some(q => q.page === word.page && q.item === word.item && word.start < q.end && word.start + word.text.length > q.start);
+  if (studySpots.length) for (const run of passageRuns(passage, held(studySpots))) drawRange(...run, 'passage-spot');
   if (!Array.isArray(studyQuote)) return; // None, or still being looked up.
-  const held = word => studyQuote.some(q => q.page === word.page && q.item === word.item && word.start < q.end && word.start + word.text.length > q.start);
-  for (const run of passageRuns(passage, held)) drawRange(...run, 'passage-quote');
+  for (const run of passageRuns(passage, held(studyQuote))) drawRange(...run, 'passage-quote');
+}
+/** Where words of a passage stand on its pages; empty when they are not found. */
+async function findInPassage(passage, words) {
+  for (const page of new Set(passage.parts.map(p => p.page))) {
+    const { index } = await pageIndex(page).catch(() => ({}));
+    const hit = index && findAll(index, words, 1)[0];
+    if (hit) return matchParts(index, hit).map(part => ({ page, ...part }));
+  }
+  return [];
 }
 const study = createStudy({ assistant, toast,
   onOpen: () => ask.close(),
@@ -922,6 +932,9 @@ const study = createStudy({ assistant, toast,
     pdf: () => state.pdf,
     title: () => $("fileName").textContent,
     load: async key => { await libraryReady; return library.getStudy(stateId(key)); },
+    id: stateId,
+    topics: async () => { await libraryReady; return library.getTopics(); },
+    addTopics: update => library.addTopics(update),
     save: (key, text) => library.putStudy(stateId(key), text),
     async geometry() {
       const { generation, pdf } = state, pages = [];
@@ -953,17 +966,18 @@ const study = createStudy({ assistant, toast,
       const all = state.words.slice(start, end + 1), own = word => study.passage?.parts.some(p => p.page === word.page && word.item >= p.from && word.item <= p.to);
       return (all.some(own) ? all.filter(own) : all).map(w => w.text).join(' ').slice(0, 4000);
     },
+    /** Faintly marks sentences that may need a second look. */
+    async spots(passage, quotes) {
+      const wanted = studySpots = [];
+      for (const words of quotes) wanted.push(...await findInPassage(passage, words));
+      if (studySpots === wanted && state.ready && !state.navigating) paint();
+    },
     /** Shows where the words of a choice stand on the page; null takes that away. */
     async quote(passage, words) {
       const had = studyQuote, wanted = words && {};
       studyQuote = wanted;
       if (wanted) {
-        const found = [];
-        for (const page of new Set(passage.parts.map(p => p.page))) {
-          const { index } = await pageIndex(page).catch(() => ({}));
-          const hit = index && findAll(index, words, 1)[0];
-          if (hit) { found.push(...matchParts(index, hit).map(part => ({ page, ...part }))); break; }
-        }
+        const found = await findInPassage(passage, words);
         if (studyQuote !== wanted) return;
         studyQuote = found.length ? found : null;
       }

@@ -71,6 +71,8 @@ export async function connectLibrary() {
     putState: (key, text, keepalive) => call(`state/${key}`, { method: 'PUT', body: text, keepalive: keepalive && text.length < 60000 }),
     getStudy: key => json(`study/${key}`),
     putStudy: (key, text) => call(`study/${key}`, { method: 'PUT', body: text }),
+    getTopics: () => json('topics'),
+    addTopics: update => post('topics', update),
     getShortcuts: () => json('shortcuts'),
     putShortcuts: value => call('shortcuts', { method: 'PUT', body: JSON.stringify(value), keepalive: true }),
     putImage: (id, blob) => call(`images/${id}`, { method: 'PUT', body: blob }),

@@ -136,14 +136,23 @@ It is not available on the published website, which has no local server.
 
 ## Study a paper (optional)
 
+Study mode is in **beta**: it works, but may still change, and its explanations and levels have had little real use yet.
+
 **Study** in the toolbar opens a tutor beside the page. It divides the paper into short passages and takes them one at a time, with your own ChatGPT account as [above](#ask-chatgpt-optional) and its own choice of model and effort:
 
 1. **You try first.** The passage is tinted on the page, with one thing to look for. Write what you think it says if you like, then choose **I’ve read it** or **I’m stuck**.
 2. **ChatGPT explains** it briefly, with an intuition. For equations it puts in small numbers: a normal case, then edge cases.
-3. **You choose.** Pick a suggested topic, ask your own question, let it explain the sentence you are on, answer a quick prediction, or go to the **Next passage**.
+3. **You choose.** Pick a suggested topic, ask your own question, let it explain the sentence you are on, answer a quick prediction, or go to the **Next passage**. With the Claude Learn skill, a prediction that misses gets a hint and a narrower question first, and the answer after your second try.
 
-- **What is sent.** Nothing until you press **Start studying**. Then the text of the whole paper goes to OpenAI once, for an overview of its ideas and symbols. Each step sends the passage, short parts it builds on, the last five exchanges and the names of older ones, and questions you marked nearby. Pages with equations or figures go as pictures too. The PDF file itself is not sent.
-- **What is kept.** The whole conversation stays in Margin's folder (`study`), one file per PDF, and continues where you left off. It does not change the PDF or your marks, and is not saved into the PDF.
+- **Skill**, under **Settings**, chooses how it teaches. **Claude Learn** finds what blocks you, builds up in small steps and gives hints before answers. **Original** explains straight away. A change counts from the next explanation. Under every answer, also older ones, both skills have a button: it shows that skill's version, or asks for one (**+**) and keeps the version you had.
+- **What I know** shows how well you seem to know each idea, from 0 to 100%. Right predictions raise it by degrees, wrong ones lower it, and saying you are lost brings the detail back at once. Going to the next passage counts for nothing. The better you know what a passage rests on, the shorter its explanation. Move a slider to correct a level.
+- **All my topics**, in the same place, is an overview of everything you are learning, over all your papers: topics, the ideas in them, and your confidence in each. What you learnt in one paper counts in the next. **×** takes an idea off the list.
+- **Tricky sentences** get a dotted line on the page before you read them, at most two in a passage. **Catch me up** appears when you return after three hours or more.
+- **Adapt to what I know** and **Reading help**, under **Settings**, switch these off, each by itself. With both off, only the plain explanations are left.
+- **Explain again** under an explanation has it redone, with your wishes if you give any (*simpler*, *another example*). The new version takes the place of the old one, so later steps send only the version you see. **Previous version** goes back.
+- **Remove** takes out a question with its answer, and later steps no longer send it. **Undo** stays in its place for 10 seconds, or until you go to another passage.
+- **What is sent.** Nothing until you press **Start studying**. Then the text of the whole paper goes to OpenAI once, for an overview of its ideas and symbols. Each step sends the passage, short parts it builds on, the last five exchanges, short notes on older ones, your levels (also from other papers), and questions you marked nearby. ChatGPT writes the notes in the background, once for every eight older exchanges; if you remove one of these, notes that cover it are dropped and written anew. Also in the background, each answer is sent back once to see what it shows of your level, the next eight passages are sent ahead to find tricky sentences, and the names of new ideas to sort them into topics. The overview of a new paper is told the names of ideas from your other papers. Pages with equations or figures go as pictures too. The PDF file itself is not sent.
+- **What is kept.** The whole conversation stays in Margin's folder (`study`), one file per PDF, and continues where you left off. Your topics are in `topics.json` beside it. It does not change the PDF or your marks, and is not saved into the PDF.
 - **Limits.** Passages are worked out from where the text stands on the page, so an unusual layout may be divided oddly; **Study where I am** goes to any place. Scanned papers are studied page by page, from pictures. Very long documents get an overview of their first part only.
 
 ## Versions

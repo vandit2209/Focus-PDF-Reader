@@ -20,7 +20,7 @@
     <header class="topbar">
       <a class="brand" href="./" aria-label="Margin home"
         ><span class="brand-icon">m<span>·</span></span
-        >margin<span class="app-version" title="Version of Margin">v1.2.8</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
+        >margin<span class="app-version" title="Version of Margin">v1.2.9</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
       >
       <div id="headerActions" class="header-actions">
         <span class="local-label">◉ Files stay on your device</span
@@ -89,7 +89,7 @@
     </main>
     <section id="reader" hidden aria-label="PDF reader">
       <div id="readerToolbar" class="toolbar">
-        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v1.2.8</span></a>
+        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v1.2.9</span></a>
         <button id="sidebarToggle" class="icon-button" aria-controls="documentSidebar" aria-expanded="true" aria-label="Hide page sidebar" title="Hide page sidebar" data-keys="sidebar">☰</button>
         <div class="document-title">
           <strong id="fileName"></strong><small id="fileInfo"></small>
@@ -112,7 +112,7 @@
           <button id="noteButton" class="tool-button" aria-label="Note" title="Start or finish a note" data-keys="note">✎ <span>Note</span></button>
           <button id="undoButton" class="icon-button" aria-label="Undo annotation" title="Undo" data-keys="undo">↶</button>
         </div>
-        <button id="studyButton" class="tool-button" aria-pressed="false" aria-label="Study mode" title="Study this paper with a tutor, passage by passage" data-keys="study" hidden>✦ <span>Study</span></button>
+        <button id="studyButton" class="tool-button" aria-pressed="false" aria-label="Study mode (beta)" title="Study this paper with a tutor, passage by passage (beta)" data-keys="study" hidden>✦ <span>Study</span><small class="beta-tag">Beta</small></button>
         <button id="saveButton" class="tool-button" title="Save marks and notes into the PDF" data-keys="save">⤓ <span id="saveLabel">Save</span><i id="unsavedDot" hidden title="Some marks are not in this PDF file yet"></i></button>
         <button id="moreButton" class="icon-button" aria-label="More controls" aria-expanded="false" aria-controls="morePanel">⋯</button>
       </div>
@@ -157,15 +157,22 @@
         <div id="studyResize" role="separator" aria-orientation="vertical" aria-label="Resize study panel" tabindex="0" hidden></div>
         <aside id="studyPanel" aria-label="Study mode" hidden>
           <header class="ask-header">
-            <span class="ask-badge">Study</span><small id="studyWhere"></small>
+            <span class="ask-badge">Study</span><span class="beta-tag">Beta</span><small id="studyWhere"></small>
             <button id="studyPrevious" class="icon-button" aria-label="Previous passage" title="Previous passage">‹</button
             ><button id="studyNextPassage" class="icon-button" aria-label="Following passage" title="Following passage">›</button
             ><button id="studyClose" class="icon-button" aria-label="Close study panel">×</button>
           </header>
+          <div id="studyTabs" role="tablist" aria-label="Study panel">
+            <button id="studyTabRead" role="tab" data-view="read" aria-controls="studyRest">Read</button>
+            <button id="studyTabKnow" role="tab" data-view="know" aria-controls="studyKnow">What I know <span id="studyLevelsShort"></span></button>
+            <button id="studyTabSettings" role="tab" data-view="settings" aria-controls="studyControls">Settings</button>
+          </div>
+          <div id="studyBody">
           <section id="studySignIn" class="ai-panel" hidden>
             <p>Study mode uses your ChatGPT plan.</p>
             <div class="ai-row"><button id="studyContinue" class="button">Continue with ChatGPT</button></div>
           </section>
+          <div id="studyRest" role="tabpanel" aria-labelledby="studyTabRead">
           <section id="studyIntro" class="ai-panel">
             <p id="studyIntroText"></p>
             <div class="ai-row"><button id="studyStart" class="button study-main">Start studying</button></div>
@@ -178,10 +185,18 @@
             </div>
             <button id="studyExcerpt" title="Show this passage on the page"></button>
             <div id="studyMap" class="study-note" role="status"><span id="studyMapText"></span> <button id="studyMapRetry" class="tool-button">Try again</button></div>
+            <section id="studyRecap" class="study-card" hidden>
+              <strong>Welcome back</strong>
+              <p id="studyRecapWhere"></p>
+              <div id="studyRecapText"></div>
+              <details id="studyRecall"><summary></summary><p></p></details>
+              <div class="ai-row"><button id="studyCatchUp" class="button" data-asks>Catch me up</button><button id="studyRecapClose" class="tool-button">Close</button></div>
+            </section>
             <div id="studyTurns"></div>
             <section id="studyRead" class="study-card">
               <strong>Read it first. Look for this:</strong>
               <p id="studyLook"></p>
+              <div id="studySpots"><span class="study-label">You may need to read these twice</span><div id="studySpotList"></div></div>
               <label for="studyThought">What do you think it says? (optional)</label>
               <textarea id="studyThought" rows="2" placeholder="Even a rough guess helps you learn"></textarea>
               <div class="ai-row">
@@ -201,25 +216,48 @@
                 <div class="ai-row"><button id="studyCheck" class="button" data-asks>Check</button><button id="studySkip" class="tool-button">Skip</button></div>
               </div>
               <div id="studyMore"><strong class="study-label">Go deeper into</strong><div id="studyTopics"></div></div>
-              <label class="study-label" for="studyAsk">Ask your own</label>
-              <div class="study-ask"><textarea id="studyAsk" rows="1" placeholder="Anything about this passage"></textarea><button id="studySend" class="button" data-asks>Ask</button></div>
-              <button id="studySentence" class="tool-button" title="Click a sentence on the page first" data-asks>Explain the sentence I’m on</button>
-              <button id="studyNext" class="button study-main">Next passage →</button>
+              <div id="studyShakyBox"><strong class="study-label">Worth another look: you found this hard</strong><div id="studyShaky"></div></div>
+              <div id="studyTrickyBox"><strong class="study-label">Tricky sentences here</strong><div id="studyTricky"></div></div>
             </section>
           </div>
-          <p id="studyMessage" class="ai-message" role="status"></p>
-          <section id="studyControls" class="ai-panel" hidden>
-            <div class="ai-row">
-              <select id="studyModel" class="compact-select" aria-label="ChatGPT model for studying"></select>
-              <select id="studyEffort" class="compact-select" aria-label="Effort for studying" title="How long ChatGPT thinks before answering. Lower is faster and uses less of your plan"></select>
+          </div>
+          <section id="studyKnow" role="tabpanel" aria-labelledby="studyTabKnow" hidden>
+            <p id="studyKnowNote" class="study-note"></p>
+            <div id="studyLevelsList"></div>
+            <button id="studyTopicsButton" class="button">All my topics, from every paper</button>
+          </section>
+          <section id="studyControls" role="tabpanel" aria-labelledby="studyTabSettings" hidden>
+            <div id="studySkill" role="radiogroup" aria-labelledby="studySkillLabel">
+              <strong id="studySkillLabel" class="study-label">How it teaches</strong>
+              <label class="study-option"><input type="radio" name="studySkill" value="learn" data-name="Claude Learn" checked /><span>Claude Learn<small>Builds up in small steps. A wrong prediction gets a hint before the answer.</small></span></label>
+              <label class="study-option"><input type="radio" name="studySkill" value="original" data-name="Original" /><span>Original<small>Explains straight away. A wrong prediction gets the answer.</small></span></label>
             </div>
-            <p id="studyUsage"></p>
+            <div>
+              <strong class="study-label">How it helps</strong>
+              <label class="study-option"><span>Adapt to what I know<small>Shorter where you are sure, slower where you are not. Off: your levels are neither tracked nor sent.</small></span><input id="studyAdapt" class="pill-switch" type="checkbox" role="switch" checked /></label>
+              <label class="study-option"><span>Reading help<small>Dotted lines under tricky sentences, and a recap when you come back.</small></span><input id="studyHelp" class="pill-switch" type="checkbox" role="switch" checked /></label>
+            </div>
+            <div>
+              <strong class="study-label">ChatGPT</strong>
+              <label class="study-setting"><span>Model</span><select id="studyModel" class="compact-select" aria-label="ChatGPT model for studying"></select></label>
+              <label class="study-setting"><span>Effort</span><select id="studyEffort" class="compact-select" aria-label="Effort for studying" title="How long ChatGPT thinks before answering. Lower is faster and uses less of your plan"></select></label>
+            </div>
+            <p id="studyUsage" class="study-note"></p>
             <details>
               <summary>What is sent?</summary>
-              <p>To begin, the text of the whole paper goes to OpenAI once. Each step then sends the passage, short parts it builds on, your recent conversation, and questions you marked nearby. Pages with equations or figures are sent as pictures too. The PDF file itself is not sent.</p>
+              <p>To begin, the text of the whole paper goes to OpenAI once. Each step then sends the passage, short parts it builds on, your recent conversation, short notes on the older part, what you seem to know (also from other papers), and questions you marked nearby. The next few passages are sent ahead to find tricky sentences, and names of ideas to sort them into topics. Pages with equations or figures are sent as pictures too. The PDF file itself is not sent.</p>
               <p>Your whole conversation is kept in Margin’s folder on this computer.</p>
             </details>
           </section>
+          </div>
+          <p id="studyMessage" class="ai-message" role="status"></p>
+          <footer id="studyFoot" hidden>
+            <div class="study-ask"><textarea id="studyAsk" rows="1" aria-label="Ask about this passage" placeholder="Ask anything about this passage"></textarea><button id="studySend" class="button" data-asks>Ask</button></div>
+            <div class="study-go">
+              <button id="studySentence" class="button" title="Click a sentence on the page first" data-asks>Explain this sentence</button>
+              <button id="studyNext" class="button study-main">Next passage →</button>
+            </div>
+          </footer>
         </aside>
         <div id="askResize" role="separator" aria-orientation="vertical" aria-label="Resize question panel" tabindex="0" hidden></div>
         <aside id="askPanel" aria-label="Question" hidden>
@@ -396,6 +434,13 @@
       <p>Questions you send with <b>Ask ChatGPT</b> count toward your ChatGPT plan. You can review usage and set limits for Margin in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT settings</a>.</p>
       <p>Each one sends your question, the marked sentence, the document name, and the text and pictures of the pages you choose to OpenAI. ChatGPT may also look for pictures online. You can turn off either kind of picture. Nothing is sent until you ask.</p>
       <form method="dialog"><button class="button">Got it</button></form>
+    </dialog>
+    <dialog id="topicsDialog" aria-labelledby="topicsTitle">
+      <button id="closeTopics" class="icon-button close-dialog" aria-label="Close topics">×</button>
+      <span class="eyebrow">ACROSS ALL YOUR PAPERS</span>
+      <h2 id="topicsTitle">What you’re learning</h2>
+      <p id="topicsMessage" role="status"></p>
+      <div id="topicsList"></div>
     </dialog>
     <dialog id="recentsDialog" aria-labelledby="recentsTitle">
       <button id="closeRecents" class="icon-button close-dialog" aria-label="Close recent files">×</button>
