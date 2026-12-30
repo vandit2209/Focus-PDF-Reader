@@ -242,17 +242,28 @@ export function createLibrary({ dataDir = defaultDataDir(), port, hosts = [`127.
       return pipeline(createReadStream(entry.path), res);
     }
     if (kind === "files" && id && method === "PUT") return json(await replaceFile(await entryFor(id), req));
-    if (kind === "state" && /^[0-9a-f]{8,128}$/.test(id || "")) {
+    // What the reader learns, over all PDFs. Updates are merged here, so that two open papers keep each other's.
+    if (kind === "topics" && !id && ["GET", "POST"].includes(method)) {
+      const update = method === "POST" ? await jsonBody(req) : null;
+      return serially(async () => {
+        const saved = await readFile(at("topics.json"), "utf8").then(JSON.parse).catch(error => { if (error.code === "ENOENT") return null; throw new HttpError(500, "The overview of topics could not be read"); });
+        const all = { v: 1, ...Object.fromEntries(["papers", "sets", "groups"].map(part => [part, { ...saved?.[part], ...update?.[part] }])) };
+        if (update) await writeAtomic(at("topics.json"), JSON.stringify(all));
+        json(all);
+      });
+    }
+    // Reading places and marks, and the conversations of Study mode, one file per PDF.
+    if ((kind === "state" || kind === "study") && /^[0-9a-f]{8,128}$/.test(id || "")) {
       if (method === "GET") {
-        const text = await readFile(at("state", `${id}.json`), "utf8").catch(() => "null");
+        const text = await readFile(at(kind, `${id}.json`), "utf8").catch(() => "null");
         try { return json(JSON.parse(text)); } catch { return json(null); }
       }
       if (method === "PUT") {
         const value = await jsonBody(req);
         return serially(async () => {
           // A late request from another tab must not undo a newer one.
-          const current = await readFile(at("state", `${id}.json`), "utf8").then(JSON.parse).catch(() => null);
-          if (!((current?.rev ?? -1) > (value.rev ?? 0))) await writeAtomic(at("state", `${id}.json`), JSON.stringify(value));
+          const current = await readFile(at(kind, `${id}.json`), "utf8").then(JSON.parse).catch(() => null);
+          if (!((current?.rev ?? -1) > (value.rev ?? 0))) await writeAtomic(at(kind, `${id}.json`), JSON.stringify(value));
           json({ ok: true });
         });
       }

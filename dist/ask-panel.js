@@ -1,5 +1,6 @@
 import { createViewer } from './image-viewer.js';
 import { placePictures, renderRich } from './rich-text.js';
+import { sizePanel } from './side-panel.js';
 
 /** The question panel: one question, its written answer and its images, beside the page. */
 export function createAskPanel({ find, list, edit, remove, goTo, images, documentKey, onLayout, toast, assistant }) {
@@ -247,41 +248,6 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     e.preventDefault();
     void addFiles(files);
   });
-  // ---- Panel width
-  const bounds = () => [300, Math.max(300, Math.min(1100, $('reader').clientWidth * .62))];
-  let width = 400;
-  try { width = Number(localStorage.getItem('margin:ask-width')) || 400; } catch {}
-  /** Shows the chosen width as far as the window allows, without forgetting it. */
-  function fitWidth() {
-    const [least, most] = bounds(), fitted = Math.round(Math.max(least, Math.min(most, width)));
-    panel.style.width = `${fitted}px`;
-    $('askResize').setAttribute('aria-valuenow', fitted);
-    return fitted;
-  }
-  function setWidth(value) { width = value; width = fitWidth(); }
-  function keepWidth() { try { localStorage.setItem('margin:ask-width', width); } catch {} onLayout(); }
-  let sizing = null, frame = 0;
-  $('askResize').addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    sizing = { x: e.clientX, width: fitWidth() };
-    $('askResize').setPointerCapture(e.pointerId);
-  });
-  $('askResize').addEventListener('pointermove', e => {
-    if (!sizing) return;
-    setWidth(sizing.width + sizing.x - e.clientX);
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(onLayout);
-  });
-  for (const type of ['pointerup', 'pointercancel']) $('askResize').addEventListener(type, () => { if (sizing) { sizing = null; keepWidth(); } });
-  $('askResize').addEventListener('keydown', e => {
-    const move = { ArrowLeft: 40, ArrowRight: -40 }[e.key];
-    if (!move) return;
-    e.preventDefault();
-    e.stopPropagation();
-    setWidth(fitWidth() + move);
-    keepWidth();
-  });
-  window.addEventListener('resize', fitWidth);
+  const fitWidth = sizePanel({ panel, handle: $('askResize'), store: 'margin:ask-width', onLayout });
   return { open, close, sync, flush, addFiles, get id() { return id; } };
 }

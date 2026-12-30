@@ -7,6 +7,7 @@ import http from "node:http";
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { credentials } from "./credentials.mjs";
 import { loadPicture } from "./pictures.mjs";
+import { studyRequest } from "./study.mjs";
 
 const ISSUER = "https://auth.openai.com", API = "https://api.openai.com/v1";
 const NEW_CLIENT = "dynamic_agent_client", PLAN_SCOPE = "chatgpt.tokens.use.direct";
@@ -35,6 +36,7 @@ const PICTURE_SEARCH = {
 export class ChatGPTError extends Error {
   constructor(status, message, code, param) { super(message); this.status = status; this.code = code; this.param = param; }
 }
+const text = (value, most = MAX_PART) => String(value ?? "").slice(0, most);
 const random = () => randomBytes(32).toString("base64url");
 const codeOf = body => typeof body?.error === "string" ? body.error : body?.error?.code || body?.code;
 
@@ -288,20 +290,32 @@ export function createChatGPT({ dataDir, protection, fetch = globalThis.fetch, i
     });
   }
   async function ask(req, res, { question, sentence, title, page, pages, model, pictures, effort } = {}) {
-    const text = (value, most = MAX_PART) => String(value ?? "").slice(0, most);
     if (!text(question).trim() || typeof model !== "string" || !model) throw new ChatGPTError(400, "Write a question first.");
     const sheets = (Array.isArray(pages) ? pages : []).slice(0, MAX_PAGES).map(p => ({ name: `Page ${Number(p?.number) || "?"}`, words: text(p?.text),
       image: typeof p?.image === "string" && p.image.length < MAX_PAGE_IMAGE && PAGE_IMAGE.test(p.image) ? p.image : null }));
     const drawn = sheets.filter(s => s.image), place = Number(page) ? ` (page ${Number(page)})` : "";
     const document = sheets.map(s => `--- ${s.name} ---\n${s.words}`).join("\n\n");
     const about = `Document: ${text(title, 300)}\n\n${document}\n\n${text(sentence).trim() ? `Marked sentence${place}:\n${text(sentence)}\n\n` : ""}Question${text(sentence).trim() ? "" : place}:\n${text(question)}`;
+    return answer(req, res, { model, effort, pictures, drawn, about, instructions: INSTRUCTIONS });
+  }
+  /** One step of studying a paper, or the map of it (study.mjs). */
+  async function study(req, res, given = {}) {
+    if (typeof given.model !== "string" || !given.model) throw new ChatGPTError(400, "Choose a ChatGPT model first.");
+    const request = studyRequest(given);
+    if (!request) throw new ChatGPTError(400, "There is nothing to explain here.");
+    const drawn = (Array.isArray(given.images) ? given.images : []).slice(0, 2)
+      .filter(p => typeof p?.image === "string" && p.image.length < MAX_PAGE_IMAGE && PAGE_IMAGE.test(p.image)).map(p => ({ name: `Page ${Number(p.number) || "?"}`, image: p.image }));
+    return answer(req, res, { model: given.model, effort: given.effort, drawn, ...request });
+  }
+  /** Sends one request and passes the answer on as it arrives. `drawn` are page images. */
+  async function answer(req, res, { model, effort, pictures = false, drawn, about, instructions }) {
     const content = images => images ? [...drawn.flatMap(s => [{ type: "input_text", text: `Image of ${s.name}:` }, { type: "input_image", image_url: s.image }]), { type: "input_text", text: about }] : about;
     const controller = new AbortController(), { signal } = controller;
     asking.add(controller);
     res.on("close", () => controller.abort());
     const send = value => { if (!res.destroyed) res.write(JSON.stringify(value) + "\n"); };
     const request = (search, images, level) => call("/responses", { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        model, instructions: INSTRUCTIONS + (search ? PICTURES : NO_PICTURES), store: false, stream: true, ...(search ? PICTURE_SEARCH : {}), ...(level ? { reasoning: { effort: level } } : {}),
+        model, instructions: instructions + (search ? PICTURES : NO_PICTURES), store: false, stream: true, ...(search ? PICTURE_SEARCH : {}), ...(level ? { reasoning: { effort: level } } : {}),
         input: [{ role: "user", content: content(images) }],
     }) });
     const found = new Map();
@@ -389,6 +403,7 @@ export function createChatGPT({ dataDir, protection, fetch = globalThis.fetch, i
       return json(await exclusive(() => logout({ remove: account })));
     }
     if (key === "POST ask") return ask(req, res, await body());
+    if (key === "POST study") return study(req, res, await body());
     throw new ChatGPTError(404, "Not found");
   }
   return { route, models, cancel, status: () => exclusive(status), login: account => exclusive(() => login(account)),

@@ -16,6 +16,8 @@ import { placeMarker } from "./marker-layout.js";
 import { createImageStore, IMAGE_TYPES } from "./image-store.js";
 import { createAskPanel } from "./ask-panel.js";
 import { createAssistant } from "./assistant.js";
+import { createStudy } from "./study-panel.js";
+import { measure } from "./passages.js";
 import { plainText } from "./rich-text.js";
 import { createShortcuts, label as comboLabel, normalize as normalizeCombo } from "./shortcuts.js";
 import { buildIndex, findAll, matchParts, snippet, normalizeQuery } from "./search.js";
@@ -582,6 +584,7 @@ function paint() {
     const range = anchoredRange(m.start, m.end);
     if (range) drawRange(...range, m.type, m.color, "saved", m);
   }
+  paintStudy();
   paintHits();
   if (state.words.length && state.pages[state.current]?.wordIds.length) {
     const focus = focusRange(state.index, state.mode, state.sentences);
@@ -631,6 +634,7 @@ function updatePosition() {
     : word && word.page === state.current
       ? `${state.mode === 'word' ? 'Word' : 'Sentence'} focus · ${word.text.slice(0, 65)}${moveHint()}`
       : 'No selectable text on this page · use the page controls to continue.');
+  study.moved();
 }
 /** Screen boxes of the focused word or sentence, on the current page only. */
 function focusBoxes() {
@@ -828,6 +832,7 @@ function writeHere(type) {
 function editAt(mark, focusNote = false) {
   if (mark.question) {
     closeMarkMenu();
+    study.close();
     ask.open(mark.id, focusNote ? (mark.note ? 'answer' : 'question') : null);
     emphasizeOnly(mark.id);
     return;
@@ -885,6 +890,101 @@ const ask = createAskPanel({
     if (!state.navigating) keepVisible();
   },
 });
+// ---- Study mode: the paper passage by passage (study-panel.js)
+let studyQuote = null, studySpots = [];
+/** Words of a passage that are on loaded pages, as runs of state.words. */
+function passageRuns({ parts }, within = () => true) {
+  const runs = [];
+  for (const { page, from, to } of parts) for (const id of state.pages[page]?.wordIds || []) {
+    const word = state.words[id];
+    if (word.item < from || word.item > to || !within(word)) continue;
+    if (runs.at(-1)?.[1] === id - 1) runs.at(-1)[1] = id; else runs.push([id, id]);
+  }
+  return runs;
+}
+function paintStudy() {
+  const { passage } = study;
+  if (!passage) return;
+  for (const run of passageRuns(passage)) drawRange(...run, 'passage');
+  const held = parts => word => parts.some(q => q.page === word.page && q.item === word.item && word.start < q.end && word.start + word.text.length > q.start);
+  if (studySpots.length) for (const run of passageRuns(passage, held(studySpots))) drawRange(...run, 'passage-spot');
+  if (!Array.isArray(studyQuote)) return; // None, or still being looked up.
+  for (const run of passageRuns(passage, held(studyQuote))) drawRange(...run, 'passage-quote');
+}
+/** Where words of a passage stand on its pages; empty when they are not found. */
+async function findInPassage(passage, words) {
+  for (const page of new Set(passage.parts.map(p => p.page))) {
+    const { index } = await pageIndex(page).catch(() => ({}));
+    const hit = index && findAll(index, words, 1)[0];
+    if (hit) return matchParts(index, hit).map(part => ({ page, ...part }));
+  }
+  return [];
+}
+const study = createStudy({ assistant, toast,
+  onOpen: () => ask.close(),
+  onLayout() {
+    if (!state.ready) return;
+    layoutPages();
+    if (!state.navigating) keepVisible();
+  },
+  doc: {
+    key: () => state.ready ? state.key : null,
+    pdf: () => state.pdf,
+    title: () => $("fileName").textContent,
+    load: async key => { await libraryReady; return library.getStudy(stateId(key)); },
+    id: stateId,
+    topics: async () => { await libraryReady; return library.getTopics(); },
+    addTopics: update => library.addTopics(update),
+    save: (key, text) => library.putStudy(stateId(key), text),
+    async geometry() {
+      const { generation, pdf } = state, pages = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i), { width, height } = page.getViewport({ scale: 1, rotation: 0 });
+        if (generation !== state.generation) throw Error('Document changed');
+        pages.push({ width, height, items: measure((await page.getTextContent()).items) });
+      }
+      return pages;
+    },
+    paint: () => { if (state.ready && !state.navigating) paint(); },
+    focus: () => $("viewport").focus({ preventScroll: true }),
+    /** Moves the reading focus to the first sentence of a passage. */
+    async show(passage) {
+      studyQuote = null;
+      if (state.ready && !state.navigating && state.mode !== 'sentence') setMode('sentence');
+      if (state.current !== passage.page && !await goTo({ page: passage.page, offset: 0 })) return;
+      const [first] = passageRuns(passage);
+      if (first) setIndex(first[0]); else paint();
+    },
+    here() {
+      const word = state.words[focusRange(state.index, state.mode, state.sentences)[1]];
+      return word && word.page >= state.current ? { page: word.page, item: word.item } : { page: state.current, item: 0 };
+    },
+    sentence() {
+      if (!state.pages[state.current]?.wordIds.length) return '';
+      const [start, end] = focusRange(state.index, 'sentence', state.sentences);
+      // A title or heading above has no full stop, so it can seem part of the first sentence.
+      const all = state.words.slice(start, end + 1), own = word => study.passage?.parts.some(p => p.page === word.page && word.item >= p.from && word.item <= p.to);
+      return (all.some(own) ? all.filter(own) : all).map(w => w.text).join(' ').slice(0, 4000);
+    },
+    /** Faintly marks sentences that may need a second look. */
+    async spots(passage, quotes) {
+      const wanted = studySpots = [];
+      for (const words of quotes) wanted.push(...await findInPassage(passage, words));
+      if (studySpots === wanted && state.ready && !state.navigating) paint();
+    },
+    /** Shows where the words of a choice stand on the page; null takes that away. */
+    async quote(passage, words) {
+      const had = studyQuote, wanted = words && {};
+      studyQuote = wanted;
+      if (wanted) {
+        const found = await findInPassage(passage, words);
+        if (studyQuote !== wanted) return;
+        studyQuote = found.length ? found : null;
+      }
+      if ((had || studyQuote) && state.ready && !state.navigating) paint();
+    },
+    questions: page => state.marks.filter(m => m.question && m.note).sort((a, b) => Math.abs(a.start.page - page) - Math.abs(b.start.page - page)).slice(0, 12).map(m => m.note),
+  } });
 function undo(redo = false) {
   if (state.pending) {
     state.pending = null;
@@ -2427,6 +2527,7 @@ async function liftMarks(pdf) {
 async function releaseDocument() {
   closeMarkMenu();
   ask.close();
+  study.release();
   save();
   sendState();
   clearTimeout(autoTimer);
@@ -2593,7 +2694,7 @@ async function chooseFile() {
 }
 /** Before an app window closes: keep the marks, call `kept`, then put them in the PDF. */
 async function leave(kept) {
-  const keep = async () => { save(); sendState(); await sending; };
+  const keep = async () => { save(); sendState(); await sending; await study.settled(); };
   ask.flush();
   await keep();
   kept();
@@ -2718,6 +2819,7 @@ const RUN = {
   ...Object.fromEntries(Object.keys(palette).map(color => [color, () => $("colors").querySelector(`[data-color="${color}"]`).click()])),
   nextQuestion: () => nextQuestion(1), previousQuestion: () => nextQuestion(-1),
   askChatGPT: () => { if (ask.id && !$("aiPanel").hidden && !$("aiSignedIn").hidden) press('aiAsk'); },
+  study: () => { if (!$("studyButton").hidden) press('studyButton'); },
   search: () => openSearch(), save: () => void saveToPDF(), select: () => setSelectMode(!selectMode),
   open: () => void chooseFile(), recents: () => press('recentsButton'), home: () => press('homeLink'),
   exportNotes: () => { if (state.marks.length) void exportNotes(); else toast('There are no notes to export yet.'); },

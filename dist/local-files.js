@@ -25,6 +25,26 @@ export async function connectLibrary() {
   }
   const json = async (path, options) => (await call(path, options)).json();
   const post = (path, value) => json(path, { method: 'POST', body: JSON.stringify(value ?? {}) });
+  async function stream(path, request, { signal, onText, onPicture, onNotice }) {
+    const response = await call(path, { method: 'POST', body: JSON.stringify(request), signal });
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    for (let buffer = '', done = false; !done;) {
+      const chunk = await reader.read();
+      done = chunk.done;
+      buffer += decoder.decode(chunk.value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.error) throw new LibraryError(502, event.error);
+        if (event.done) return event.tokens ?? null;
+        if (event.picture) onPicture?.(event.picture);
+        else if (event.notice) onNotice?.(event.notice);
+        else onText(event.text);
+      }
+    }
+    throw new LibraryError(0, 'The answer was interrupted');
+  }
   return {
     get folder() { return session.folder; },
     get picker() { return session.picker; },
@@ -49,6 +69,10 @@ export async function connectLibrary() {
     },
     getState: key => json(`state/${key}`),
     putState: (key, text, keepalive) => call(`state/${key}`, { method: 'PUT', body: text, keepalive: keepalive && text.length < 60000 }),
+    getStudy: key => json(`study/${key}`),
+    putStudy: (key, text) => call(`study/${key}`, { method: 'PUT', body: text }),
+    getTopics: () => json('topics'),
+    addTopics: update => post('topics', update),
     getShortcuts: () => json('shortcuts'),
     putShortcuts: value => call('shortcuts', { method: 'PUT', body: JSON.stringify(value), keepalive: true }),
     putImage: (id, blob) => call(`images/${id}`, { method: 'PUT', body: blob }),
@@ -63,26 +87,8 @@ export async function connectLibrary() {
       logoutAll: () => post('chatgpt/logout-all'),
       forget: account => post('chatgpt/forget', { account }),
       /** Calls onText with each piece of the answer and onPicture with each picture found; resolves with its token count, if known, once complete. */
-      async ask(request, { signal, onText, onPicture, onNotice }) {
-        const response = await call('chatgpt/ask', { method: 'POST', body: JSON.stringify(request), signal });
-        const reader = response.body.getReader(), decoder = new TextDecoder();
-        for (let buffer = '', done = false; !done;) {
-          const chunk = await reader.read();
-          done = chunk.done;
-          buffer += decoder.decode(chunk.value, { stream: !done });
-          const lines = buffer.split('\n');
-          buffer = lines.pop();
-          for (const line of lines) {
-            const event = JSON.parse(line);
-            if (event.error) throw new LibraryError(502, event.error);
-            if (event.done) return event.tokens ?? null;
-            if (event.picture) onPicture?.(event.picture);
-            else if (event.notice) onNotice?.(event.notice);
-            else onText(event.text);
-          }
-        }
-        throw new LibraryError(0, 'The answer was interrupted');
-      },
+      ask: (request, handlers) => stream('chatgpt/ask', request, handlers),
+      study: (request, handlers) => stream('chatgpt/study', request, handlers),
     } : null,
   };
 }

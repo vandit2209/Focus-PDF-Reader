@@ -46,7 +46,7 @@ export function fakeOpenAI() {
     }
     if (pathname === '/v1/models') return json({ models: [{ slug: 'big', display_name: 'Big model', visibility: 'list', default_reasoning_level: 'medium', supported_reasoning_levels: ['low', 'medium', 'xhigh', 'ultra'].map(effort => ({ effort, description: '' })) }, { slug: 'secret', visibility: 'hide' }, { slug: 'small', display_name: 'Small model', visibility: 'list' }] });
     if (pathname === '/v1/responses') return fake.askError && (!fake.onlySearchFails || JSON.parse(options.body).tools) && (!fake.onlyEffortFails || JSON.parse(options.body).reasoning) && (!fake.onlyImagesFail || Array.isArray(JSON.parse(options.body).input[0].content)) ? json(...fake.askError)
-      : new Response(new ReadableStream({ async start(c) { for (const event of fake.events) { if (event.wait) await new Promise(r => setTimeout(r, event.wait)); else c.enqueue(Buffer.from(`event: ${event.type}\r\ndata: ${JSON.stringify(event)}\r\n\r\n`)); } try { c.close(); } catch {} } }));
+      : new Response(new ReadableStream({ async start(c) { for (const event of fake.reply?.(JSON.parse(options.body)) ?? fake.events) { if (event.wait) await new Promise(r => setTimeout(r, event.wait)); else c.enqueue(Buffer.from(`event: ${event.type}\r\ndata: ${JSON.stringify(event)}\r\n\r\n`)); } try { c.close(); } catch {} } }));
     return json({}, 404);
   };
   return fake;

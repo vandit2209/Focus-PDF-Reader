@@ -1,0 +1,395 @@
+import { test, expect } from '@playwright/test';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createLibrary } from '../scripts/library.mjs';
+import { createServer } from '../scripts/server.mjs';
+import { createChatGPT } from '../scripts/chatgpt.mjs';
+import { fakeOpenAI } from './fake-openai.mjs';
+
+const PAPER = process.env.STUDY_PAPER || 'tests/math-paper.pdf', SHOTS = process.env.STUDY_SHOTS;
+const answer = (text, block) => [{ type: 'response.output_text.delta', delta: text }, ...(block ? [{ type: 'response.output_text.delta', delta: `\n\n\`\`\`study\n${JSON.stringify(block)}\n\`\`\`` }] : []),
+  { type: 'response.completed', response: { usage: { input_tokens: 900, output_tokens: 100, total_tokens: 1000 } } }];
+
+const tab = (page, name) => page.locator('#studyTabs').getByRole('tab', { name }).click();
+/** A paper, a stand-in for ChatGPT, and what it was asked. */
+async function studying({ page, context }, run) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'margin-study-')), root = resolve('dist'), fake = fakeOpenAI(), errors = [];
+  const reply = { block: null, hold: null };
+  let library;
+  const asked = [], noted = [], looked = [];
+  fake.reply = body => {
+    const input = body.input[0].content, text = typeof input === 'string' ? input : input.at(-1).text;
+    if (body.instructions.startsWith('You prepare')) return answer(JSON.stringify({ gist: 'The gist.', concepts: [{ name: 'Backup idea', means: 'It backs up.', at: 0, used: [0, 1] }], symbols: [], look: { 0: 'What problem is named here?' } }));
+    if (body.instructions.startsWith('You keep private')) return answer(JSON.stringify(reply.signs ?? {}));
+    if (body.instructions.startsWith('You keep an overview')) return answer(JSON.stringify({ topics: [{ name: 'Reinforcement learning', ideas: ['Backup idea'] }] }));
+    if (body.instructions.startsWith('You help')) { looked.push(text); return answer(JSON.stringify(reply.spots ?? {})); }
+    if (body.instructions.startsWith('You are the tutor of')) return answer('You were at the *backup*.', { predict: { question: 'What is a backup?', answer: 'An update.' } });
+    if (body.instructions.startsWith('You keep')) { noted.push(text); return answer('They mixed up the max.'); }
+    asked.push({ text, body });
+    return reply.hold ?? answer(`Explanation ${asked.length} with $x^2$.`, reply.block);
+  };
+  const server = createServer({ root, library: { handle: (...args) => library.handle(...args) } });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  library = createLibrary({ dataDir, port, root, find: async () => [], picker: null, chatgpt: createChatGPT({ dataDir, fetch: fake.fetch }) });
+  page.on('pageerror', e => errors.push(e.message));
+  const openPaper = async () => {
+    await page.goto(`http://127.0.0.1:${port}`);
+    await page.locator('#fileInput').setInputFiles(PAPER);
+    await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
+  };
+  const shot = name => SHOTS && page.screenshot({ path: join(SHOTS, `${name}.png`) });
+  try {
+    await run({ dataDir, fake, errors, asked, noted, looked, reply, openPaper, shot });
+  } finally {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+    await rm(dataDir, { recursive: true, force: true });
+  }
+}
+test('study a paper: try, explain, go deeper, predict, move on, and come back later', ({ page, context }) => studying({ page, context }, async ({ dataDir, fake, errors, asked, reply, openPaper, shot }) => {
+  await context.route('https://auth.openai.com/**', route => route.fulfill({ status: 302, headers: { location: fake.approve(route.request().url()) } }));
+  await openPaper();
+  await page.locator('#studyButton').click();
+  await expect(page.locator('#studyStart')).toBeDisabled(); // Not signed in.
+  await page.locator('#studyContinue').click();
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await expect(page.locator('#studyModel option')).toHaveText(['Big model', 'Small model']);
+  await tab(page, 'Settings');
+  await page.locator('#studyEffort').selectOption('low');
+  await tab(page, 'Read');
+  await shot('1-intro');
+  expect(fake.requests.some(r => r.pathname === '/v1/responses')).toBe(false); // Nothing is sent before Start.
+  await page.locator('#studyStart').click();
+  await expect(page.locator('#studyLook')).toHaveText('What problem is named here?');
+  await expect(page.locator('#studyChoose')).toBeHidden();
+  await expect(page.locator('.mark.passage').first()).toBeAttached();
+  await shot('2-read');
+
+  // The reader tries first; the explanation answers that.
+  const quote = await page.evaluate(() => document.querySelector('#studyExcerpt').textContent.split(' · ')[1].split(' ').slice(0, 4).join(' '));
+  reply.block = { topics: [{ label: 'Why the backup matters', quote }, { label: 'What a policy is', quote: '' }], predict: { question: 'What if it were zero?', answer: 'Nothing changes.' } };
+  await page.locator('#studyThought').fill('It says values are too high');
+  await page.locator('#studyIRead').click();
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(1);
+  await expect(page.locator('#studyTurns .katex')).toHaveCount(1);
+  await expect(page.locator('#studyTurns')).not.toContainText('topics');
+  expect(asked[0].text).toContain('It says values are too high');
+  expect(asked[0].text).toContain('Backup idea: It backs up.');
+  expect(asked[0].body.reasoning).toEqual({ effort: 'low' });
+  await expect(page.locator('#studyTopics .study-topic')).toHaveText(['Why the backup matters', 'What a policy is']);
+  await page.locator('#studyTopics .study-topic').first().hover();
+  await expect(page.locator('.mark.passage-quote').first()).toBeAttached();
+  await shot('3-choose');
+
+  // A prediction, then a topic, a question and the focused sentence.
+  // A miss brings a narrower question; the second try ends it, whatever ChatGPT sends.
+  reply.block = { topics: [], predict: { question: 'And if it were one?', answer: 'It doubles.' } };
+  await page.locator('#studyGuess').fill('It would explode');
+  await page.locator('#studyCheck').click();
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(2);
+  expect(asked[1].text).toContain('which I have not seen: Nothing changes.');
+  expect(asked[1].text).toContain('do not give the answer yet');
+  await expect(page.locator('#studyPredictText')).toHaveText('And if it were one?');
+  await expect(page.locator('#studyTurns')).not.toContainText('It doubles.');
+  await page.locator('#studyGuess').fill('It would stay the same');
+  await page.locator('#studyCheck').click();
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(3);
+  expect(asked[2].text).toContain('Give the answer plainly');
+  reply.block = null;
+  await expect(page.locator('#studyPredict')).toBeHidden();
+  await page.locator('#studyTopics .study-topic').first().click();
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(4);
+  expect(asked[3].text).toContain('Explain this further: Why the backup matters');
+  await expect(page.locator('#studyTopics .study-topic')).toHaveText(['What a policy is']);
+  await page.locator('#studyAsk').fill('Why at all?');
+  await page.locator('#studyAsk').press('Enter');
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(5);
+  await expect(page.locator('#studyAsk')).toHaveValue('');
+  await page.locator('#studySentence').click();
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(6);
+  expect(asked[5].text).toMatch(/Explain this sentence of the paper in its context: "\S+/);
+
+  // Stopping keeps what had arrived.
+  reply.hold = [{ type: 'response.output_text.delta', delta: 'Half an answer' }, { wait: 20000 }];
+  await page.locator('#studyAsk').fill('Long one');
+  await page.locator('#studySend').click();
+  await expect(page.locator('#studyDraft')).toContainText('Half an answer');
+  await page.locator('#studyStop').click();
+  await expect(page.locator('#studyTurns')).toContainText('This answer was cut short.');
+  reply.hold = null;
+
+  // Explained again as wished, in place; only the new version is sent later.
+  const turn = page.locator('.study-turn').first(), old = await turn.locator('.answer-view').innerText();
+  await turn.getByRole('button', { name: 'Explain again' }).click();
+  await turn.getByRole('textbox').fill('Use a cooking example');
+  await shot('5-again');
+  reply.hold = [{ type: 'response.output_text.delta', delta: 'Half a redo' }, { wait: 20000 }];
+  await turn.getByRole('textbox').press('Enter');
+  await expect(page.locator('#studyDraft')).toContainText('Half a redo');
+  await page.locator('#studyStop').click();
+  await expect(page.locator('#studyMessage')).toContainText('unchanged');
+  expect(await turn.locator('.answer-view').innerText()).toBe(old);
+  reply.hold = answer('A better version.');
+  await turn.getByRole('button', { name: 'Explain', exact: true }).click();
+  await expect(turn.locator('.answer-view')).toHaveText('A better version.');
+  reply.hold = null;
+  await expect(page.locator('.study-turn')).toHaveCount(7);
+  expect(asked.at(-1).text).toContain('What I want instead: Use a cooking example');
+  expect(asked.at(-1).text).toContain('Explanation 1 with');
+  expect(asked.at(-1).text).toContain('It says values are too high');
+  expect(asked.at(-1).text).not.toContain('Why at all?'); // Nothing from later steps.
+  await turn.getByRole('button', { name: 'Previous version' }).click();
+  await expect(turn.locator('.katex')).toHaveCount(1);
+  await turn.getByRole('button', { name: 'Previous version' }).click();
+  await expect(turn.locator('.answer-view')).toHaveText('A better version.');
+
+  // The other skill explains any answer afresh, from under the answer itself; each keeps its own versions.
+  const learn = asked.at(-1).body.instructions, shown = name => expect(turn.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await shown('Claude Learn');
+  await turn.getByRole('button', { name: '+ Original' }).click();
+  await shown('Original');
+  await shot('12-versions');
+  expect(asked.at(-1).body.instructions).not.toBe(learn);
+  expect(asked.at(-1).text).not.toContain('did not work for me');
+  expect(asked.at(-1).text).not.toContain('A better version.');
+  await expect(turn.getByRole('button', { name: 'Previous version' })).toHaveCount(0);
+  const before = asked.length;
+  await turn.getByRole('button', { name: 'Claude Learn', exact: true }).click();
+  await shown('Claude Learn');
+  await expect(turn.locator('.answer-view')).toHaveText('A better version.');
+  await expect(turn.getByRole('button', { name: 'Previous version' })).toBeVisible();
+  expect(asked.length).toBe(before); // Kept, so not asked again.
+  await tab(page, 'Settings');
+  await page.locator('#studySkill').getByText('Original').click();
+  await shot('7-skill');
+  await tab(page, 'Read');
+
+  // A question goes with its answer, comes back in its place, and is not sent once removed.
+  const saidWhy = page.locator('.study-turn', { hasText: 'Why at all?' });
+  await saidWhy.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.locator('.study-turn')).toHaveCount(6);
+  await page.locator('.study-removed').getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.study-turn').nth(4)).toContainText('Why at all?');
+  await expect(page.locator('.study-removed')).toHaveCount(0);
+  await page.clock.install();
+  await saidWhy.getByRole('button', { name: 'Remove' }).click();
+  await shot('6-removed');
+  await page.clock.fastForward(8000);
+  await expect(page.locator('.study-removed')).toHaveCount(1);
+  await page.clock.fastForward(2000);
+  await expect(page.locator('.study-removed')).toHaveCount(0);
+  await expect(page.locator('.study-turn')).toHaveCount(6);
+  await page.locator('#studyAsk').fill('What now?');
+  await page.locator('#studySend').click();
+  await expect(page.locator('.study-turn')).toHaveCount(7);
+  expect(asked.at(-1).text).toContain('What now?');
+  expect(asked.at(-1).text).not.toContain('Why at all?');
+
+  // On to the next passage, and back after reopening.
+  await page.locator('#studyNext').click();
+  await expect(page.locator('#studyWhere')).toContainText('Passage 2 of');
+  await expect(page.locator('.study-removed')).toHaveCount(0);
+  await expect(page.locator('#studyRead')).toBeVisible();
+  await expect(page.locator('#studyDone')).toHaveJSProperty('value', 1);
+  await page.locator('#studyStuck').click();
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(1);
+  expect(asked.at(-1).text).toContain('I am stuck on this passage');
+  expect(asked.at(-1).text).toContain('Already covered earlier');
+  // A question panel takes its place, and gives it back.
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('q');
+  await page.keyboard.press('q');
+  await expect(page.locator('#askPanel')).toBeVisible();
+  await expect(page.locator('#studyPanel')).toBeHidden();
+  await page.locator('#studyButton').click();
+  await expect(page.locator('#askPanel')).toBeHidden();
+  await expect(page.locator('#studyWhere')).toContainText('Passage 2 of');
+  const [file] = await readdir(join(dataDir, 'study')), saved = JSON.parse(await readFile(join(dataDir, 'study', file), 'utf8'));
+  expect(saved.turns.length).toBe(8);
+  const maps = () => fake.requests.filter(r => r.body?.instructions?.startsWith('You prepare')).length;
+  expect(maps()).toBe(1);
+  await openPaper();
+  await page.locator('#studyButton').click();
+  await expect(page.locator('#studyWhere')).toContainText('Passage 2 of');
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(1);
+  await expect(page.locator('#studyEffort')).toHaveValue('low');
+  await expect(page.locator('#studySkill input[value=original]')).toBeChecked();
+  await page.locator('#studyPrevious').click();
+  await expect(page.locator('#studyTurns .answer-view')).toHaveCount(7);
+  await expect(page.locator('.study-turn .answer-view').first()).toHaveText('A better version.');
+  expect(maps()).toBe(1); // The paper is read once.
+
+  await expect(page.locator('.study-turn', { hasText: 'Why at all?' })).toHaveCount(0);
+
+  // A failure says so and leaves the choices.
+  fake.askError = [{ error: { code: 'subscription_sharing_usage_limit_exceeded' } }, 429];
+  await page.locator('#studyAsk').fill('Again?');
+  await page.locator('#studySend').click();
+  await expect(page.locator('#studyMessage')).toContainText('usage limit');
+  await expect(page.locator('#studyAsk')).toHaveValue('Again?');
+  await expect(page.locator('#studySend')).toBeEnabled();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await shot('4-phone');
+  expect(errors).toEqual([]);
+}));
+const signIn = async ({ page, context, fake, openPaper }) => {
+  await context.route('https://auth.openai.com/**', route => route.fulfill({ status: 302, headers: { location: fake.approve(route.request().url()) } }));
+  await openPaper();
+  await page.locator('#studyButton').click();
+  await page.locator('#studyContinue').click();
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await page.locator('#studyStart').click();
+};
+const asker = page => async question => {
+  const turns = page.locator('.study-turn'), count = await turns.count();
+  await page.locator('#studyAsk').fill(question);
+  await page.locator('#studySend').click();
+  await expect(turns).toHaveCount(count + 1);
+};
+test('levels follow the answers, can be corrected, and shape what ChatGPT is told', ({ page, context }) => studying({ page, context }, async ({ dataDir, fake, errors, asked, noted, reply, openPaper, shot }) => {
+  await signIn({ page, context, fake, openPaper });
+  const row = page.locator('#studyLevelsList .study-level', { hasText: 'Backup idea' }), level = row.locator('output'), turns = page.locator('.study-turn'), ask = asker(page);
+  await expect(level).toHaveText('?');
+  const predict = { question: 'What if it were zero?', answer: 'Nothing.' };
+  reply.block = { topics: [], predict };
+  reply.signs = { ideas: ['Backup idea'], signs: [], verdict: null, tests: 'backup idea' };
+  await page.locator('#studyIRead').click();
+  await expect(turns).toHaveCount(1);
+  await expect(level).toHaveText('?');
+  const guess = async now => {
+    const count = await turns.count();
+    reply.signs = { ...reply.signs, verdict: 'right' };
+    await page.locator('#studyGuess').fill('Nothing');
+    await page.locator('#studyCheck').click();
+    await expect(turns).toHaveCount(count + 1);
+    await expect(level).toHaveText(now);
+    reply.signs = { ...reply.signs, verdict: null };
+  };
+  await guess('61%');
+  await ask('And then?');
+  await guess('77%');
+  reply.block = reply.signs = null;
+  await ask('Next one');
+  expect(asked.at(-1).text).toContain('Backup idea: 77 of 100');
+  expect(asked.at(-1).body.instructions).toContain('aim for about 100 words');
+  await expect(page.locator('#studyTabKnow')).toContainText('77%');
+  await shot('8-read');
+  await tab(page, 'What I know');
+  await expect(page.locator('#studyFoot')).toBeHidden();
+  await shot('8-levels');
+
+  // The reader's word goes first, and the whole thing can be switched off.
+  await row.locator('input').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(level).toHaveText('76%');
+  await page.keyboard.press('ArrowLeft'); // The slider is still the one in use.
+  await expect(level).toHaveText('75%');
+  await expect(page.locator('#studyShaky button')).toHaveCount(0);
+  await row.locator('input').fill('10');
+  await tab(page, 'Read');
+  await expect(page.locator('#studyShaky button')).toHaveText(['Backup idea']);
+  await shot('13-shaky');
+  await ask('After a correction');
+  expect(asked.at(-1).text).toContain('Backup idea: 10 of 100');
+  await tab(page, 'Settings');
+  await page.locator('#studyAdapt').uncheck();
+  await tab(page, 'What I know');
+  await expect(page.locator('#studyKnowNote')).toContainText('not following');
+  await expect(row).toHaveCount(0);
+  await tab(page, 'Read');
+  await ask('Without levels');
+  expect(asked.at(-1).text).not.toContain('of 100');
+  expect(asked.at(-1).body.instructions).not.toMatch(/Fit the explanation|"signs"/);
+  for (let i = 8; i <= 13; i++) await ask(`Question ${i}`);
+  expect(noted.length).toBe(0);
+  await tab(page, 'Settings');
+  await page.locator('#studyAdapt').check();
+  await tab(page, 'Read');
+
+  // Older steps become notes, which replace them in what is sent.
+  await ask('One more');
+  await expect.poll(() => noted.length).toBe(1);
+  expect(noted[0]).toContain('And then?');
+  const saved = async () => JSON.parse(await readFile(join(dataDir, 'study', (await readdir(join(dataDir, 'study')))[0]), 'utf8'));
+  await expect.poll(async () => (await saved()).notes.length).toBe(1);
+  await ask('With notes');
+  expect(asked.at(-1).text).toContain('They mixed up the max.');
+  expect(asked.at(-1).text).not.toContain('And then?');
+  // Removing a noted step takes the notes with it.
+  await turns.filter({ hasText: 'And then?' }).getByRole('button', { name: 'Remove' }).click();
+  await expect.poll(async () => (await saved()).notes.length).toBe(0);
+
+  // The overview holds what other papers taught too, and stays when this one is opened again.
+  const file = join(dataDir, 'topics.json'), learnt = JSON.parse(await readFile(file, 'utf8'));
+  learnt.papers.other = { title: 'Another paper', events: [{ idea: 'Backup idea', did: 'met', time: 1 }, { idea: 'Entropy', did: 'right', time: 2 }] };
+  await writeFile(file, JSON.stringify(learnt));
+  await openPaper();
+  await page.locator('#studyButton').click();
+  await expect(level).toHaveText('10%');
+  await tab(page, 'What I know');
+  await page.locator('#studyTopicsButton').click();
+  const list = page.locator('#topicsList');
+  await expect(list.locator('.topic-head').first()).toContainText('Reinforcement learning');
+  await expect(list.locator('.topic-head').first()).toContainText('10%');
+  await expect(list).toContainText('Another paper');
+  await expect(list.locator('.study-level', { hasText: 'Entropy' })).toContainText('61%');
+  await shot('9-topics');
+  await list.locator('.study-level', { hasText: 'Entropy' }).locator('input').fill('80');
+  await list.getByRole('button', { name: 'Forget Backup idea' }).click();
+  await expect(list).not.toContainText('Backup idea');
+  await expect.poll(async () => JSON.parse(await readFile(file, 'utf8')).sets.entropy?.value).toBe(80);
+  expect(JSON.parse(await readFile(file, 'utf8')).papers.other.events.length).toBe(2); // Merged, not overwritten.
+  await page.locator('#closeTopics').click();
+  expect(errors).toEqual([]);
+}));
+test('tricky sentences are marked, and the reader is caught up after a break', ({ page, context }) => studying({ page, context }, async ({ dataDir, fake, errors, asked, looked, reply, openPaper, shot }) => {
+  const quote = process.env.STUDY_PAPER ? null : 'The dominant sequence transduction models';
+  reply.spots = { 0: [{ quote: quote ?? 'x', why: 'What is transduction?' }] };
+  await signIn({ page, context, fake, openPaper });
+  await expect(page.locator('#studySpotList button')).toHaveText(['What is transduction?']);
+  await expect(page.locator('.mark.passage-spot').first()).toBeAttached();
+  await shot('10-spots');
+  expect(looked.length).toBe(1);
+  await tab(page, 'Settings');
+  await page.locator('#studyHelp').uncheck();
+  await expect(page.locator('#studySpots')).toBeHidden();
+  await expect(page.locator('.mark.passage-spot')).toHaveCount(0);
+  await page.locator('#studyHelp').check();
+  await tab(page, 'Read');
+  await expect(page.locator('.mark.passage-spot').first()).toBeAttached();
+  await page.locator('#studyIRead').click();
+  await expect(page.locator('.study-turn')).toHaveCount(1);
+  await page.locator('#studyTricky .study-topic', { hasText: 'What is transduction?' }).click();
+  await expect(page.locator('.study-turn')).toHaveCount(2);
+  expect(asked.at(-1).text).toContain(`in its context: "${quote}"`);
+  await expect(page.locator('#studyTricky .study-topic', { hasText: 'What is transduction?' })).toHaveCount(0);
+  await expect(page.locator('#studyRecap')).toBeHidden();
+  expect(looked.length).toBe(1); // Asked once for these passages.
+
+  // Two days later, once the last answer has been looked at.
+  const latest = async () => JSON.parse(await readFile(join(dataDir, 'study', (await readdir(join(dataDir, 'study')))[0]), 'utf8')).turns.at(-1);
+  await expect.poll(async () => Array.isArray((await latest()).ideas)).toBe(true);
+  const file = join(dataDir, 'study', (await readdir(join(dataDir, 'study')))[0]), saved = JSON.parse(await readFile(file, 'utf8'));
+  for (const turn of saved.turns) turn.time -= 48 * 3600e3;
+  await writeFile(file, JSON.stringify(saved));
+  await openPaper();
+  await page.locator('#studyButton').click();
+  await expect(page.locator('#studyRecapWhere')).toContainText('2 days');
+  await page.locator('#studyCatchUp').click();
+  await expect(page.locator('#studyRecapText em')).toHaveText('backup');
+  await expect(page.locator('#studyRecall p')).toBeHidden();
+  await page.locator('#studyRecall summary').click();
+  await expect(page.locator('#studyRecall p')).toHaveText('An update.');
+  await shot('11-recap');
+  await page.locator('#studyRecapClose').click();
+  await expect(page.locator('#studyRecap')).toBeHidden();
+  expect(errors).toEqual([]);
+}));
+test('the website has no Study mode', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4273');
+  await page.locator('#fileInput').setInputFiles('dist/sample.pdf');
+  await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
+  await expect(page.locator('#studyButton')).toBeHidden();
+});

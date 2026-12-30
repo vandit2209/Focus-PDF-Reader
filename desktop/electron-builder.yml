@@ -18,6 +18,7 @@ files:
   - scripts/credentials.mjs
   - scripts/pictures.mjs
   - scripts/server.mjs
+  - scripts/study.mjs
 asar: true
 npmRebuild: false
 # The app cannot be started as plain Node, given a debugger, or have its code swapped.

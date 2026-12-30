@@ -16,3 +16,11 @@ The hard parts:
 Keeping your sentence visible: the curl must open away from it, so a sentence on the right half lifts from the left. I'd turn only as far as the figure needs.
 Far targets: going from page 4 to 11 should be one lift with a "p. 11" label, rather than flipping through seven pages.
 Ambiguous matches: show the candidates instead of guessing.
+
+
+Explanation skills:
+
+First do this then be ready for 
+socratic-quiz	Understanding something deeply through guided questions	Closest for teaching, but not specific to papers
+socratic-teaching-scaffolds	Questions plus support that fades as you improve	Good teaching method, also general
+academic-research-skills	The full research-to-publication process	Mostly for writing papers, not learning from them
