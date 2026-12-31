@@ -553,7 +553,9 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 #aiAccounts .button { background: #000; color: #fff; }
 #aiAsk { background: #7a54c7; border-color: #7a54c7; color: #fff; }
 .ai-row .compact-select { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 33px; padding: 0 6px; font-size: 12px; color: #4c4264; border-color: #d5cde6; border-radius: 7px; }
-#aiSignedIn .ai-row .compact-select { flex-grow: 1; }
+#aiPanel [data-who][hidden] { display: none; }
+#aiAskBox:not([hidden]) ~ #aiSignedOut:not([hidden]) { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e4dcf3; }
+#aiAskBox .ai-row .compact-select { flex-grow: 1; }
 .ai-switch { display: inline-flex; align-items: center; gap: 7px; height: 33px; padding: 0 11px 0 8px; border: 1px solid #e4dcf3; border-radius: 99px; color: #4c4264; white-space: nowrap; cursor: pointer; }
 .ai-switch:has(:checked) { background: #f3edfd; border-color: #c5aaf2; }
 .ai-switch input, .pill-switch { appearance: none; flex: none; width: 26px; height: 16px; margin: 0; border-radius: 99px; background: #cdc6da; cursor: pointer; transition: background .15s; }
@@ -569,6 +571,11 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 #aiSavedList .ai-row { margin: 8px 0; justify-content: space-between; overflow-wrap: anywhere; }
 #aiSavedList span { flex: 1; min-width: 0; }
 #aiStorage { color: #884410; }
+#claudeDialog li { margin: 6px 0; font-size: 13px; line-height: 1.5; }
+#claudeDialog a { color: var(--green); }
+#claudeDialog li .button { margin-left: 4px; padding: 6px 12px; font-size: 13px; }
+#claudeDialog ol, #claudeDialog ul { margin: 6px 0; padding-left: 22px; }
+#claudeConnect { margin: 10px 0 2px; }
 #claudePanel summary { font-weight: 600; font-size: 13px; color: #5b3fa0; }
 #claudePanel .ai-row { margin-top: 8px; }
 #claudePanel > label { display: block; margin: 10px 0 4px; }
@@ -581,7 +588,6 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 .ai-account-actions { display: flex; gap: 6px; }
 .ai-account-actions .button { padding: 6px 10px; font-size: 12px; background: #fff; border-color: #d5cde6; color: #4c4264; }
 .ai-panel .ai-message { color: #a33d41; }
-.ai-panel:has(#aiSignedIn:not([hidden])) .ai-message { margin-top: 20px; }
 .ai-message:empty, #aiPending[hidden] { display: none; }
 #answerThumbs:empty { display: none; }
 .ask-images { display: flex; align-items: center; gap: 8px; margin: 10px 0; flex: none; }
@@ -941,7 +947,7 @@ dialog p {
 @media (max-width: 1380px) {
   .toolbar .tool-button span { display: none; }
 }
-@media (max-width: 1050px) {
+@media (max-width: 1100px) {
   .toolbar .document-title { min-width: 60px; }
   .toolbar { padding: 4px 10px; gap: 6px; }
   .toolbar .header-actions { gap: 6px; padding-left: 8px; }
@@ -1027,10 +1033,12 @@ dialog p {
 #studyPanel { overflow: hidden; padding-bottom: 0; }
 #studyBody { flex: 1 1 0; min-height: 0; margin: 0 -14px; padding: 10px 14px 16px; overflow-y: auto; }
 #studyTabs { display: flex; flex: none; gap: 4px; padding: 3px; background: #efe8fb; border-radius: 9px; }
-#studyTabs[hidden], #studyTabs [hidden], #studyFoot[hidden], #studyKnow[hidden], #studyControls[hidden] { display: none; }
+#studyTabs[hidden], #studyTabs [hidden], #studyFoot[hidden], #studyWho[hidden], #studyKnow[hidden], #studyControls[hidden] { display: none; }
 #studyTabs button { flex: 1 1 auto; padding: 7px 8px; border: 0; border-radius: 7px; background: none; font-size: 12.5px; font-weight: 600; color: #6b5a92; white-space: nowrap; }
 #studyTabs button:hover { color: #3c2b66; }
 #studyTabs [aria-selected=true] { background: #fff; color: #3c2b66; box-shadow: 0 1px 3px #3c2b6626; }
+#studyWho { flex: none; display: flex; gap: 6px; padding-top: 8px; }
+#studyWho .compact-select { flex: 1 1 0; min-width: 0; height: 32px; padding: 0 7px; font-size: 12.5px; color: #4c4264; border-color: #d5cde6; border-radius: 7px; }
 #studyFoot { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0 -14px; padding: 10px 14px 12px; background: #fff; border-top: 1px solid #e3daf3; }
 .study-go { display: flex; gap: 8px; }
 .study-go .button { flex: 1 1 0; padding: 10px 8px; font-size: 13px; }
@@ -1065,8 +1073,6 @@ dialog p {
 .study-option:has(:focus-visible) { outline: 2px solid #7a54c7; outline-offset: 2px; }
 .study-option [type=radio] { position: absolute; opacity: 0; pointer-events: none; }
 .study-option small { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; color: #6b6280; }
-.study-setting { margin-top: 7px; display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13.5px; color: #2f2745; }
-.study-setting .compact-select { width: 100%; min-width: 0; height: 36px; padding: 0 8px; font-size: 13px; color: #4c4264; border-color: #d5cde6; border-radius: 7px; }
 #studyControls summary { width: fit-content; cursor: pointer; font-size: 12px; color: #6b5a92; }
 #studyControls details p { margin: 6px 0; font-size: 12px; line-height: 1.5; color: #6b6280; }
 #studySpots { margin-bottom: 10px; }
@@ -1190,15 +1196,16 @@ dialog p {
 @media (max-width: 650px) { #helpDialog { padding: 28px 18px; } #shortcutMessage { top: -28px; } }
 
 /* Only in the app: its settings, and news of a new version. */
-#appDialog { max-width: 520px; max-height: calc(100dvh - 32px); overflow-y: auto; }
-#appDialog h2 { margin-bottom: 4px; }
-#appDialog h3 { margin: 22px 0 2px; padding-top: 16px; border-top: 1px solid #edf1ee; font-size: 14px; }
-#appDialog p { margin: 4px 0 10px; }
+#appDialog, #claudeDialog { max-width: 520px; max-height: calc(100dvh - 32px); overflow-y: auto; }
+#appDialog h2, #claudeDialog h2 { margin-bottom: 4px; }
+#appDialog h3, #claudeDialog h3 { margin: 22px 0 2px; padding-top: 16px; border-top: 1px solid #edf1ee; font-size: 14px; }
+#appDialog p, #claudeDialog p { margin: 4px 0 10px; }
 #appDialog .shortcut-tools { margin: 10px 0; }
 #appFolder { overflow-wrap: anywhere; }
-#appFromHelp { float: right; margin-right: 44px; padding: 6px 12px; font-size: 12px; }
+#appFromHelp, #claudeFromHelp { float: right; margin-right: 44px; padding: 6px 12px; font-size: 12px; }
 .app-choice { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .app-choice input { width: 16px; height: 16px; accent-color: var(--green); }
+.app-choice .pill-switch { width: 26px; }
 .button.danger { border-color: #d9a3a3; color: #9c2f2f; }
 .button.danger:hover { background: #fbeeee; }
 .button:disabled { opacity: .6; cursor: default; }

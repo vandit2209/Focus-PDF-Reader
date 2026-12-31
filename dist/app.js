@@ -10,6 +10,8 @@ import { pageWindow, comparePosition } from "./page-window.js";
 import { createBookTurn } from "./book-turn.js";
 import { createRecentFiles } from "./recent-files.js";
 import { connectLibrary } from "./local-files.js";
+import { createClaude } from "./claude.js";
+import { drawPage } from "./page-image.js";
 import { createDesktop } from "./desktop.js";
 import { marksJob } from "./marks-client.js";
 import { placeMarker } from "./marker-layout.js";
@@ -864,7 +866,7 @@ async function pagesAround(mark, scope) {
   }
   return pages;
 }
-const assistant = createAssistant({ toast, ready: libraryReady.then(found => found?.chatgpt ?? null),
+const assistant = createAssistant({ toast, ready: libraryReady.then(found => found?.chatgpt ?? null), claudeReady: libraryReady.then(found => found?.claudeCode ?? null),
   document: () => state.pdf, download,
   context: async (mark, scope) => ({ title: $("fileName").textContent, sentence: mark.text, pages: await pagesAround(mark, scope) }) });
 const ask = createAskPanel({
@@ -985,6 +987,64 @@ const study = createStudy({ assistant, toast,
       if ((had || studyQuote) && state.ready && !state.navigating) paint();
     },
     questions: page => state.marks.filter(m => m.question && m.note).sort((a, b) => Math.abs(a.start.page - page) - Math.abs(b.start.page - page)).slice(0, 12).map(m => m.note),
+  } });
+// ---- The Claude app may read along, once switched on (claude.js)
+const claude = createClaude({ ready: libraryReady, toast, download,
+  doc: {
+    id: () => state.ready ? stateId(state.key).slice(0, 16) : null,
+    title: () => $("fileName").textContent,
+    pages: () => state.pages.length,
+    place() {
+      const place = { page: state.current + 1, marks: state.marks.length, unanswered: state.marks.filter(m => m.question && !m.answer).length };
+      const open = ask.id && state.marks.find(m => m.id === ask.id);
+      if (open) place.openQuestion = { id: open.id, label: markLabel(open), question: open.note || '' };
+      if (!state.pages[state.current]?.wordIds.length) return { ...place, note: 'This page has no selectable text. Use see_page.' };
+      const text = (from, to) => state.words.slice(Math.max(0, from), to).map(w => w.text).join(' ');
+      const [start, end] = focusRange(state.index, 'sentence', state.sentences);
+      return { ...place, before: text(start - 120, start), sentence: text(start, end + 1), after: text(end + 1, end + 121),
+        ...state.mode === 'word' ? { word: state.words[state.index].text } : {} };
+    },
+    text: async i => (await pageIndex(i)).items.map(({ str, hasEOL }) => str + (hasEOL ? '\n' : '')).join(''),
+    async picture(i) {
+      const canvas = await drawPage(state.pdf, i + 1, 1500, undefined, 'print');
+      const [, data] = canvas.toDataURL('image/jpeg', .85).split(',');
+      canvas.width = canvas.height = 0;
+      return { type: 'image/jpeg', data };
+    },
+    async search(query, most) {
+      const { generation } = state, found = [];
+      for (let page = 0; page < state.pages.length && found.length < most; page++) {
+        const { items, index } = await pageIndex(page);
+        if (generation !== state.generation) break;
+        for (const range of findAll(index, query, most - found.length)) found.push({ page, ...snippet(items, index, range, 120) });
+      }
+      return found;
+    },
+    marks: () => sortedMarks().map(m => ({ id: m.id, kind: m.question ? 'question' : m.note ? 'note' : m.type, ...m.question || m.note ? { label: markLabel(m) } : {},
+      page: m.start.page + 1, ...m.text ? { text: m.text } : {}, ...m.note ? { [m.question ? 'question' : 'note']: m.note } : {}, ...m.answer ? { answer: m.answer } : {} })),
+    /** Adds to an answer; null when there is no such question. */
+    answer(id, text) {
+      const mark = state.marks.find(m => m.id === id && m.question);
+      if (!mark) return null;
+      if (ask.id === id) ask.flush();
+      if ((mark.answer || '').length + text.length > 49000) throw Error('The answer would become too long for Margin.');
+      if (ask.id === id) ask.append(id, { text });
+      else editMark(mark, { answer: mark.answer ? `${mark.answer.trimEnd()}\n\n${text}` : text });
+      return markLabel(mark);
+    },
+    /** Highlights words and attaches a note; null when the words are not on that page. */
+    async note(i, quote, note) {
+      const { generation } = state, { index } = await pageIndex(i), [hit] = findAll(index, quote, 1);
+      if (!hit) return null;
+      const parts = matchParts(index, hit), { words } = await pageWords(i, generation);
+      if (generation !== state.generation) throw Error('The reader opened another PDF meanwhile.');
+      const held = words.filter(w => parts.some(q => q.item === w.item && w.start < q.end && w.start + w.text.length > q.start));
+      if (!held.length) return null;
+      const at = word => ({ page: i, offset: word.offset });
+      const mark = { id: newId(), type: 'highlight', color: state.color, start: at(held[0]), end: at(held.at(-1)), synced: false, note, text: held.map(w => w.text).join(' ').slice(0, 4000) };
+      commit({ kind: 'add', mark, index: state.marks.length });
+      return markLabel(mark);
+    },
   } });
 function undo(redo = false) {
   if (state.pending) {
@@ -1627,7 +1687,8 @@ $("saveButton").onclick = () => void saveToPDF();
 $("exportButton").onclick = () => void exportNotes();
 $("noteButton").onclick = () => writeHere('note');
 const MAX_PIXELS = 48e6; // Largest bitmap for a page being read (about 192 MB).
-const SMOOTH_PIXELS = 12e6; // Budget for hidden neighbors and for oversampling 1x displays.
+const SMOOTH_PIXELS = 12e6; // Budget for oversampling 1x displays.
+const NEIGHBOR_PIXELS = 3e6; // Four hidden pages together use at most 48 MB of bitmap data.
 function rasterRatio(p) {
   const dpr = devicePixelRatio || 1;
   const area = p.width * p.height * p.scale ** 2;
@@ -1635,7 +1696,7 @@ function rasterRatio(p) {
   // it is affordable. Only whole multiples: anything between would soften resting text.
   const doubled = dpr * Math.ceil(2 / dpr);
   const density = area * doubled ** 2 <= SMOOTH_PIXELS ? Math.max(dpr, doubled) : dpr;
-  const budget = p.shell.classList.contains('visible-page') || p.turning ? MAX_PIXELS : SMOOTH_PIXELS;
+  const budget = p.shell.classList.contains('visible-page') || p.turning ? MAX_PIXELS : NEIGHBOR_PIXELS;
   return Math.min(p.scale * density, 16384 / Math.max(p.width, p.height), Math.sqrt(budget / (p.width * p.height)));
 }
 /** Rasterize into a detached canvas and swap it in only when complete. The
@@ -2441,6 +2502,8 @@ $("viewport").addEventListener('pointerdown', e => {
 window.addEventListener('pointermove', e => {
   if (!lineSwipe || e.pointerId !== lineSwipe.id) return;
   const dx = e.clientX - lineSwipe.x, dy = e.clientY - lineSwipe.y;
+  // Some touch screens also send a click for a short swipe.
+  if (Math.abs(dy) > 8) suppressTurnClick = true;
   if (drag || (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy))) lineSwipe = null;
   else if (Math.abs(dy) >= LINE_SWIPE) {
     lineSwipe = null;
@@ -2448,7 +2511,9 @@ window.addEventListener('pointermove', e => {
   }
 });
 for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => {
-  if (e.pointerId === lineSwipe?.id) lineSwipe = null;
+  if (e.pointerId !== lineSwipe?.id) return;
+  if (type === 'pointerup' && Math.abs(e.clientY - lineSwipe.y) > 8) suppressTurnClick = true;
+  lineSwipe = null;
 });
 function swipeSentence(direction) {
   if (!state.ready || state.navigating) return;
@@ -2570,12 +2635,17 @@ async function releaseDocument() {
   autoSince = 0;
   const generation = ++state.generation;
   state.ready = false;
+  claude.changed();
   syncLineSwipe();
   resetSearch();
   cancelPendingDrag();
   if (drag) { drag.commit = false; drag.release(); drag = null; }
   book.clear();
-  for (const p of state.pages) { p.job?.task?.cancel(); p.job = null; p.thumbTask?.cancel(); p.textLayer?.cancel(); }
+  for (const p of state.pages) {
+    p.thumbTask?.cancel();
+    if (p.thumbnail) p.thumbnail.width = p.thumbnail.height = 0;
+    if (p.shell) releasePage(p);
+  }
   if ($("passwordDialog").open) $("passwordDialog").close("cancel");
   await state.task?.destroy();
   if (generation !== state.generation) return null;
@@ -2663,6 +2733,7 @@ async function openPDF(file, metadata = {}) {
     await loadPage(state.pages[state.current], generation);
     if (generation !== state.generation) return;
     state.ready = true;
+    claude.changed();
     showCurrent();
     applyRestoredPosition();
     paint();
@@ -2854,7 +2925,7 @@ const RUN = {
   undo: () => undo(), redo: () => undo(true),
   ...Object.fromEntries(Object.keys(palette).map(color => [color, () => $("colors").querySelector(`[data-color="${color}"]`).click()])),
   nextQuestion: () => nextQuestion(1), previousQuestion: () => nextQuestion(-1),
-  askChatGPT: () => { if (ask.id && !$("aiPanel").hidden && !$("aiSignedIn").hidden) press('aiAsk'); },
+  askChatGPT: () => { if (ask.id && !$("aiPanel").hidden && !$("aiAskBox").hidden) press('aiAsk'); },
   study: () => { if (!$("studyButton").hidden) press('studyButton'); },
   search: () => openSearch(), save: () => void saveToPDF(), select: () => setSelectMode(!selectMode),
   open: () => void chooseFile(), recents: () => press('recentsButton'), home: () => press('homeLink'),

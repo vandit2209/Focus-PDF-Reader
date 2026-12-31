@@ -3,6 +3,7 @@
  *  - Pages run in Chromium's sandbox, without Node, and reach the app only through
  *    preload.cjs. PDFs and answers are handled there, never in this process.
  *  - Nothing listens on the network, except during a ChatGPT sign-in (scripts/chatgpt.mjs).
+ *    Claude, once switched on, connects through a private socket file (scripts/claude.mjs).
  *  - Pages cannot leave margin://app/ or contact any site; links open in the browser. */
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
@@ -10,6 +11,8 @@ import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createChatGPT } from "../scripts/chatgpt.mjs";
+import { createClaude } from "../scripts/claude.mjs";
+import { createClaudeCode } from "../scripts/claude-code.mjs";
 import { APP_KEY, desktopProtection, keychainProtection } from "../scripts/credentials.mjs";
 import { createLibrary } from "../scripts/library.mjs";
 import { createBridge, HOME, HOST, mayRequest, ORIGIN } from "./bridge.mjs";
@@ -64,8 +67,9 @@ const picker = {
 };
 const protection = trial ? null : isMac ? keychainProtection(APP_KEY) : desktopProtection(safeStorage);
 const chatgpt = createChatGPT({ dataDir, protection });
+const claude = createClaude({ dataDir });
 const library = createLibrary({
-  dataDir, root, chatgpt, picker, hosts: [HOST], origins: [ORIGIN],
+  dataDir, root, chatgpt, claude, claudeCode: createClaudeCode({ dataDir }), picker, hosts: [HOST], origins: [ORIGIN],
   find: async name => offered.filter(path => basename(path) === name),
   private: [dataDir, ...app.isPackaged ? [isMac ? resolve(process.execPath, "../../..") : dirname(process.execPath)] : []],
 });
@@ -272,6 +276,7 @@ async function uninstall() {
     });
     if (response !== 1) { removing = false; return; }
     await chatgpt.forget().catch(() => {});
+    await claude.stop().catch(() => {});
     startRemoval(plan, { key: protection ? APP_KEY : "" }); // Tests must not touch the reader's own key.
     quitting = true;
     for (const { win } of pages.values()) win.destroy();
@@ -354,6 +359,7 @@ void app.whenReady().then(async () => {
   if (await offerToMove()) return;
   started = true;
   void library.sweep().catch(() => {});
+  void claude.start();
   void updates.tidy().catch(() => {});
   const paths = [...early.splice(0), ...pathsIn(process.argv.slice(app.isPackaged ? 1 : 2), process.cwd())];
   const again = Array.isArray(settings.reopen) ? settings.reopen.filter(id => typeof id === "string").slice(0, 12) : [];

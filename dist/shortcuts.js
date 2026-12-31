@@ -31,7 +31,7 @@ export const GROUPS = [
   ['Questions', [
     ['nextQuestion', 'Next question', []],
     ['previousQuestion', 'Previous question', []],
-    ['askChatGPT', 'Ask ChatGPT / stop', []],
+    ['askChatGPT', 'Ask AI / stop', []],
     ['study', 'Study mode (beta), on / off', []],
   ]],
   ['Document', [

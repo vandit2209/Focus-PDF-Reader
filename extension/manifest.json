@@ -1,0 +1,27 @@
+{
+  "manifest_version": "0.3",
+  "name": "margin",
+  "display_name": "Margin",
+  "version": "1.0.0",
+  "description": "Ask Claude about the paper you are reading in Margin.",
+  "long_description": "Claude can see the PDF open in Margin on this computer, the page and sentence you are on, and your marks and questions. When you ask, it writes answers and notes into Margin, where you can undo them. Switch it on in Margin under Connect Claude. What Claude reads is sent to Anthropic as part of your chat.",
+  "author": { "name": "vandit2209", "url": "https://github.com/vandit2209/Focus-PDF-Reader" },
+  "homepage": "https://github.com/vandit2209/Focus-PDF-Reader",
+  "license": "AGPL-3.0-only",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/index.mjs"], "env": {} }
+  },
+  "tools": [
+    { "name": "reading_place", "description": "See where you are reading" },
+    { "name": "read_pages", "description": "Read pages" },
+    { "name": "see_page", "description": "See a page as a picture" },
+    { "name": "search", "description": "Search the PDF" },
+    { "name": "list_marks", "description": "List your marks and questions" },
+    { "name": "answer_question", "description": "Write an answer to one of your questions" },
+    { "name": "add_note", "description": "Highlight words and add a note" }
+  ],
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=18.0.0" } }
+}

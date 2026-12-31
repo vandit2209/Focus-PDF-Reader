@@ -1,8 +1,16 @@
 # Margin — local PDF reader
 
-A plain HTML, CSS, and JavaScript PDF reader. Reading works offline without an account. ChatGPT, opening Claude in a browser and checking for app updates use the internet. PDF.js, fonts, character maps, and rendering assets are included locally in `dist/vendor`.
+Follow a PDF one word or sentence at a time. Highlight passages, add notes and keep questions beside the text that prompted them. Reading works offline without an account. Optional AI features and update checks use the internet.
+
+[Download Margin](https://github.com/vandit2209/Focus-PDF-Reader/releases/latest) · [Try the web reader](https://vandit2209.github.io/Focus-PDF-Reader/) · [What’s new in 2.0](https://github.com/vandit2209/Focus-PDF-Reader/releases/tag/v2.0.0)
 
 ## Features
+
+![Margin showing the sample PDF with a blue word pointer, a yellow highlight, an underline and page previews](docs/screenshots/reading.png)
+
+Click a word and use the arrow keys to move. Press **S** to follow a whole sentence. Press **H** at the start and end of a highlight, or **U** for an underline.
+
+**New in 2.0** · [Ask Claude inside Margin](#ask-claude-inside-margin-optional), [connect the Claude desktop app](#connect-the-claude-app-optional) or [switch tutors during a study session](#study-a-paper-optional). The screenshots below use the bundled sample PDF and illustrative answers.
 
 | Feature | App | Local version (`npm start`) | Website |
 | --- | --- | --- | --- |
@@ -13,9 +21,11 @@ A plain HTML, CSS, and JavaScript PDF reader. Reading works offline without an a
 | Search, page previews, one or two pages, page turning, full screen | Yes | Yes | Yes |
 | Your own keyboard shortcuts | Yes | Yes | Yes, kept in that browser |
 | Export notes as Markdown or a web page | Yes | Yes | Yes |
+| **Ask Claude** inside Margin, through Claude Code | Yes | Yes | No |
+| **Connect the Claude app**, which reads along and writes answers | Yes | Yes | No |
 | **Ask Claude** by copying a prompt or attaching a PDF with page images | Yes | Yes | Yes |
 | **Ask ChatGPT** inside Margin, with your own account | Yes | Yes | No |
-| **Study** a paper passage by passage with ChatGPT as a tutor | Yes | Yes | No |
+| **Study** a paper passage by passage with ChatGPT or Claude as a tutor | Yes | Yes | No |
 | Works without internet (except the AI features) | Yes | Yes | No, it needs internet to open |
 | New versions | Updates itself, on a Mac usually with a small download; the Debian package is installed by hand | Download the project again or run `git pull` | Always the newest |
 
@@ -91,7 +101,7 @@ Choose red, blue, green, or yellow before or during a preview. The pale blue rea
 
 ### Your own shortcuts
 
-The **?** button (or the **?** key) lists every shortcut. Click one and press the new keys: a single key or a combination with Control, Option / Alt, Shift or Command. An action can have several, and more actions start without one, such as the highlight colours, zoom, sidebar, layout, next question and **Ask ChatGPT**. A combination that is already used is only taken over after you confirm. Tooltips and hints follow your choices. The local version keeps them in Margin's folder (`shortcuts.json`), so every browser on the computer shares them. The website can only keep them in the browser, which may forget them (Safari can, after 7 days of use without visiting the site). **Export keys** and **Import keys** move them to another browser or computer; Command and Control are swapped between Apple and other keyboards. Escape, Tab, copy and paste, and keys the browser keeps for itself (such as Command + W) cannot be assigned.
+The **?** button (or the **?** key) lists every shortcut. Click one and press the new keys: a single key or a combination with Control, Option / Alt, Shift or Command. An action can have several, and more actions start without one, such as the highlight colours, zoom, sidebar, layout, next question and **Ask AI**. A combination that is already used is only taken over after you confirm. Tooltips and hints follow your choices. The local version keeps them in Margin's folder (`shortcuts.json`), so every browser on the computer shares them. The website can only keep them in the browser, which may forget them (Safari can, after 7 days of use without visiting the site). **Export keys** and **Import keys** move them to another browser or computer; Command and Control are swapped between Apple and other keyboards. Escape, Tab, copy and paste, and keys the browser keeps for itself (such as Command + W) cannot be assigned.
 
 ## Storage and PDF fidelity
 
@@ -106,6 +116,31 @@ Margin's local server (`npm start`) gives the page access to real files, so noth
 **Safety.** The server listens only on this computer, answers only its own page (checked by host, origin and a per-run token), and never accepts a path from the page: only files picked in the system dialog or matched by content can be read or written. Files are replaced atomically and keep their permissions and Finder tags.
 
 **Recents** lists the last 10 documents with their locations. Without the local library Margin works as a plain website, described next.
+
+## Ask Claude inside Margin (optional)
+
+![A question attached to a sentence, with Claude selected in Ask AI and the answer alongside the page](docs/screenshots/ask-ai.png)
+
+With [Claude Code](https://claude.com/claude-code) installed and signed in, the model menu of the question panel lists Claude's models, with their versions, beside those of ChatGPT, and **Ask AI** sends your question to the one you pick. Some versions, such as Opus 5.5, appear only after you update Claude Code (`claude update`). Models that need paid usage credits are left out. The answer appears there as it is written; **Stop** keeps what has arrived. Choose the model, the effort, the pages, and whether a picture of the marked page goes along.
+
+- **How it works:** Margin starts the Claude Code on your computer for each question. It uses your own sign-in there, which Margin never sees, and counts towards your Claude plan.
+- **What it may do:** only answer. It is started without tools, extensions, your saved instructions or a saved session, so nothing in a PDF can make it open files or run commands.
+- **What is sent:** your question, the marked text, the document name, and the text of the pages you chose go to Anthropic. With **Page images** on, so does a picture of the marked page, and of chosen pages that have no text. The PDF file itself is not sent.
+
+## Connect the Claude app (optional)
+
+Chat in the Claude app on your computer about the PDF that is open in Margin, with your own Claude account. In Margin, choose **?** → **Connect Claude**, switch it on, save the extension and double-click it. Then ask Claude, for example, *explain the sentence I am on in Margin* or *answer my open questions in Margin*.
+
+![Connect Claude showing the reading permission switch and extension installation steps](docs/screenshots/connect-claude.png)
+
+- **What Claude can read:** the open PDF, the page and sentence you are on, and your marks, notes, questions and answers. It reads when a chat calls for it, and what it reads goes to Anthropic. It cannot open other files.
+- **What Claude can write:** answers, added below what is there, and notes. **Undo** takes them back. It cannot delete or change anything of yours.
+- **How it is connected:** nothing listens on the network. While the switch is on, Margin opens a socket file (a named pipe on Windows) and a random key that only programs under your user account can read. Switching it off removes them.
+- **With several windows**, Claude means the one you used last. In the app and the local version the switch is separate.
+- **With Claude Code** instead of the Claude app: `claude mcp add margin -- node "<this folder>/extension/server/index.mjs"`.
+- Removing Margin does not remove the extension from Claude; do that in Claude's settings.
+
+It is not available on the published website, which has no local server.
 
 ## Ask Claude with your existing account
 
@@ -138,20 +173,22 @@ It is not available on the published website, which has no local server.
 
 Study mode is in **beta**: it works, but may still change, and its explanations and levels have had little real use yet.
 
-**Study** in the toolbar opens a tutor beside the page. It divides the paper into short passages and takes them one at a time, with your own ChatGPT account as [above](#ask-chatgpt-optional) and its own choice of model and effort:
+**Study** in the toolbar opens a tutor beside the page. It divides the paper into short passages and takes them one at a time, with your own [ChatGPT](#ask-chatgpt-optional) or [Claude](#ask-claude-inside-margin-optional) plan. The menus for the model and its effort stay at the top of the panel; you can change them at any step, also from ChatGPT to Claude and back in the middle of a paper:
 
 1. **You try first.** The passage is tinted on the page, with one thing to look for. Write what you think it says if you like, then choose **I’ve read it** or **I’m stuck**.
-2. **ChatGPT explains** it briefly, with an intuition. For equations it puts in small numbers: a normal case, then edge cases.
+2. **The tutor explains** it briefly, with an intuition. For equations it puts in small numbers: a normal case, then edge cases.
 3. **You choose.** Pick a suggested topic, ask your own question, let it explain the sentence you are on, answer a quick prediction, or go to the **Next passage**. With the Claude Learn skill, a prediction that misses gets a hint and a narrower question first, and the answer after your second try.
 
-- **Skill**, under **Settings**, chooses how it teaches. **Claude Learn** finds what blocks you, builds up in small steps and gives hints before answers. **Original** explains straight away. A change counts from the next explanation. Under every answer, also older ones, both skills have a button: it shows that skill's version, or asks for one (**+**) and keeps the version you had.
+![Study mode with a highlighted passage, a sample explanation, a prediction and a follow-up topic](docs/screenshots/study.png)
+
+- **How it teaches**, under **Settings**, offers two skills; both work with either service. **Claude Learn** finds what blocks you, builds up in small steps and gives hints before answers. **Original** explains straight away. A change counts from the next explanation. Under every answer, also older ones, both skills have a button: it shows that skill's version, or asks for one (**+**) and keeps the version you had.
 - **What I know** shows how well you seem to know each idea, from 0 to 100%. Right predictions raise it by degrees, wrong ones lower it, and saying you are lost brings the detail back at once. Going to the next passage counts for nothing. The better you know what a passage rests on, the shorter its explanation. Move a slider to correct a level.
 - **All my topics**, in the same place, is an overview of everything you are learning, over all your papers: topics, the ideas in them, and your confidence in each. What you learnt in one paper counts in the next. **×** takes an idea off the list.
 - **Tricky sentences** get a dotted line on the page before you read them, at most two in a passage. **Catch me up** appears when you return after three hours or more.
 - **Adapt to what I know** and **Reading help**, under **Settings**, switch these off, each by itself. With both off, only the plain explanations are left.
 - **Explain again** under an explanation has it redone, with your wishes if you give any (*simpler*, *another example*). The new version takes the place of the old one, so later steps send only the version you see. **Previous version** goes back.
 - **Remove** takes out a question with its answer, and later steps no longer send it. **Undo** stays in its place for 10 seconds, or until you go to another passage.
-- **What is sent.** Nothing until you press **Start studying**. Then the text of the whole paper goes to OpenAI once, for an overview of its ideas and symbols. Each step sends the passage, short parts it builds on, the last five exchanges, short notes on older ones, your levels (also from other papers), and questions you marked nearby. ChatGPT writes the notes in the background, once for every eight older exchanges; if you remove one of these, notes that cover it are dropped and written anew. Also in the background, each answer is sent back once to see what it shows of your level, the next eight passages are sent ahead to find tricky sentences, and the names of new ideas to sort them into topics. The overview of a new paper is told the names of ideas from your other papers. Pages with equations or figures go as pictures too. The PDF file itself is not sent.
+- **What is sent.** Nothing until you press **Start studying**. Then the text of the whole paper goes once to the service you chose (OpenAI for ChatGPT, Anthropic for Claude), for an overview of its ideas and symbols. Each step sends the passage, short parts it builds on, the last five exchanges, short notes on older ones, your levels (also from other papers), and questions you marked nearby. The tutor writes the notes in the background, once for every eight older exchanges; if you remove one of these, notes that cover it are dropped and written anew. Also in the background, each answer is sent back once to see what it shows of your level, the next eight passages are sent ahead to find tricky sentences, and the names of new ideas to sort them into topics. The overview of a new paper is told the names of ideas from your other papers. Pages with equations or figures go as pictures too. The PDF file itself is not sent.
 - **What is kept.** The whole conversation stays in Margin's folder (`study`), one file per PDF, and continues where you left off. Your topics are in `topics.json` beside it. It does not change the PDF or your marks, and is not saved into the PDF.
 - **Limits.** Passages are worked out from where the text stands on the page, so an unusual layout may be divided oddly; **Study where I am** goes to any place. Scanned papers are studied page by page, from pictures. Very long documents get an overview of their first part only.
 
@@ -202,6 +239,8 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `dist/paper-curl.js`: length-preserving paper bend and projection math.
 - `dist/shortcuts.js`: Every keyboard shortcut, its usual keys, and the screen for changing them.
 - `dist/reading.js`: sentence grouping, range expansion, and keyboard navigation.
+- `scripts/claude-code.mjs`: **Ask Claude** inside Margin: starts the reader's Claude Code and passes its answer on.
+- `scripts/claude.mjs`, `dist/claude.js`, `extension/`: the connection to the Claude app: Margin's side, the page's side, and the extension. After changing `extension/`, run `node scripts/extension.mjs`, which packs `dist/margin.mcpb`.
 - `dist/word-fit.js`: places words by the widths of the PDF's own glyphs.
 - `dist/highlight-geometry.js`: continuous line bands, baseline grouping, and math-script/fraction coverage.
 - `scripts/serve.mjs`, `scripts/server.mjs`: dependency-free local HTTP server.

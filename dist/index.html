@@ -20,7 +20,7 @@
     <header class="topbar">
       <a class="brand" href="./" aria-label="Margin home"
         ><span class="brand-icon">m<span>·</span></span
-        >margin<span class="app-version" title="Version of Margin">v1.2.10</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
+        >margin<span class="app-version" title="Version of Margin">v2.0</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
       >
       <div id="headerActions" class="header-actions">
         <span class="local-label">◉ Files stay on your device</span
@@ -89,7 +89,7 @@
     </main>
     <section id="reader" hidden aria-label="PDF reader">
       <div id="readerToolbar" class="toolbar">
-        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v1.2.10</span></a>
+        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v2.0</span></a>
         <button id="sidebarToggle" class="icon-button" aria-controls="documentSidebar" aria-expanded="true" aria-label="Hide page sidebar" title="Hide page sidebar" data-keys="sidebar">☰</button>
         <div class="document-title">
           <strong id="fileName"></strong><small id="fileInfo"></small>
@@ -167,10 +167,16 @@
             <button id="studyTabKnow" role="tab" data-view="know" aria-controls="studyKnow">What I know <span id="studyLevelsShort"></span></button>
             <button id="studyTabSettings" role="tab" data-view="settings" aria-controls="studyControls">Settings</button>
           </div>
+          <div id="studyWho" role="group" aria-label="Who explains" hidden>
+            <select id="studyModel" class="compact-select" aria-label="Model for studying" title="Who explains. You can change it at any step"></select>
+            <select id="studyEffort" class="compact-select" aria-label="Effort for studying" title="How long the model thinks before answering. Lower is faster and uses less of your plan"></select>
+          </div>
           <div id="studyBody">
           <section id="studySignIn" class="ai-panel" hidden>
-            <p>Study mode uses your ChatGPT plan.</p>
+            <p>Study mode uses your own ChatGPT or Claude plan.</p>
             <div class="ai-row"><button id="studyContinue" class="button">Continue with ChatGPT</button></div>
+            <p>For Claude, install <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer">Claude Code</a> on this computer and sign in to it once.</p>
+            <div class="ai-row"><button id="studyFindClaude" class="button">Look for Claude again</button></div>
           </section>
           <div id="studyRest" role="tabpanel" aria-labelledby="studyTabRead">
           <section id="studyIntro" class="ai-panel">
@@ -237,15 +243,10 @@
               <label class="study-option"><span>Adapt to what I know<small>Shorter where you are sure, slower where you are not. Off: your levels are neither tracked nor sent.</small></span><input id="studyAdapt" class="pill-switch" type="checkbox" role="switch" checked /></label>
               <label class="study-option"><span>Reading help<small>Dotted lines under tricky sentences, and a recap when you come back.</small></span><input id="studyHelp" class="pill-switch" type="checkbox" role="switch" checked /></label>
             </div>
-            <div>
-              <strong class="study-label">ChatGPT</strong>
-              <label class="study-setting"><span>Model</span><select id="studyModel" class="compact-select" aria-label="ChatGPT model for studying"></select></label>
-              <label class="study-setting"><span>Effort</span><select id="studyEffort" class="compact-select" aria-label="Effort for studying" title="How long ChatGPT thinks before answering. Lower is faster and uses less of your plan"></select></label>
-            </div>
             <p id="studyUsage" class="study-note"></p>
             <details>
               <summary>What is sent?</summary>
-              <p>To begin, the text of the whole paper goes to OpenAI once. Each step then sends the passage, short parts it builds on, your recent conversation, short notes on the older part, what you seem to know (also from other papers), and questions you marked nearby. The next few passages are sent ahead to find tricky sentences, and names of ideas to sort them into topics. Pages with equations or figures are sent as pictures too. The PDF file itself is not sent.</p>
+              <p>To begin, the text of the whole paper goes once to the model you chose: to OpenAI for ChatGPT, or to Anthropic for Claude, through the Claude Code on this computer. If you change the model later, the next steps go to the new one. Each step then sends the passage, short parts it builds on, your recent conversation, short notes on the older part, what you seem to know (also from other papers), and questions you marked nearby. The next few passages are sent ahead to find tricky sentences, and names of ideas to sort them into topics. Pages with equations or figures are sent as pictures too. The PDF file itself is not sent.</p>
               <p>Your whole conversation is kept in Margin’s folder on this computer.</p>
             </details>
           </section>
@@ -275,6 +276,11 @@
           <textarea id="askAnswer" rows="6" placeholder="Write an answer. Paste or drop images here too."></textarea>
           <details id="claudePanel" class="ai-panel">
             <summary>Ask Claude</summary>
+            <div id="claudeSetup" hidden>
+              <p id="claudeSetupText"></p>
+              <button id="claudeAgain" class="button">Check again</button>
+            </div>
+            <button id="claudeConnect" class="button" hidden>Connect the Claude app instead</button>
             <div class="ai-row">
               <label for="claudeScope">Include</label>
               <select id="claudeScope" class="compact-select">
@@ -299,8 +305,34 @@
             <textarea id="claudeReply" rows="2"></textarea>
             <div class="ai-row"><button class="button" id="claudeAdd" disabled>Append to answer</button></div>
           </details>
-          <section id="aiPanel" class="ai-panel" aria-label="ChatGPT" hidden>
-            <div id="aiSignedOut">
+          <section id="aiPanel" class="ai-panel" aria-label="Ask ChatGPT or Claude" hidden>
+            <div id="aiAskBox" hidden>
+            <div class="ai-row">
+              <button id="aiAsk" class="button" title="Sends your question to the model chosen here">Ask AI</button>
+              <select id="aiModel" class="compact-select" aria-label="Model" title="Who answers"></select>
+              <select id="aiEffort" class="compact-select" aria-label="Effort" title="How long the model thinks before answering. Lower is faster and uses less of your plan; higher suits hard questions"></select>
+              <select id="aiScope" class="compact-select" aria-label="Pages to include" title="More pages use more of your plan">
+                <option value="selection">This page</option>
+                <option value="near" selected>Nearby pages</option>
+                <option value="wide">Marked page ±5 pages</option>
+              </select>
+              <label id="aiImagesLabel" class="ai-switch"><input id="aiImages" type="checkbox" />Page images</label>
+              <label class="ai-switch" data-who="chatgpt" title="ChatGPT may look for illustrations online, which uses a little more of your plan"><input id="aiPictures" type="checkbox" />Find pictures</label>
+            </div>
+            <div id="aiDraft" class="ai-draft" aria-live="off" hidden></div>
+            <p id="aiUsage" hidden></p>
+            <div class="ai-more">
+            <details>
+              <summary>What is sent when I ask?</summary>
+              <p data-who="chatgpt">Your question, the marked text, the document name, and the text and pictures of the pages you chose go to OpenAI. Lower effort, fewer pages, or turning <b>Page images</b> off uses less of your plan, but without images ChatGPT cannot see figures. The PDF file itself is not sent.</p>
+              <p data-who="chatgpt">With <b>Find pictures</b>, ChatGPT may search the web for illustrations, and this computer downloads them from the sites they are on. This uses a little more.</p>
+                <p data-who="claude">Your question, the marked text, the document name, the text of the pages you chose and, with <b>Page images</b> on, a picture of the marked page and of pages without text go to Anthropic, through the Claude Code on this computer and your own sign-in there. It can only answer: it gets no access to files or commands. The PDF file itself is not sent.</p>
+            </details>
+            <a id="aiManage" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" title="Opens your usage in a small window">Manage usage</a>
+            </div>
+            </div>
+            <p id="aiMessage" class="ai-message" role="status"></p>
+            <div id="aiSignedOut" hidden>
               <p>Use your ChatGPT plan to answer questions about this PDF.</p>
               <div id="aiAccounts"></div>
             </div>
@@ -309,28 +341,6 @@
               <button id="aiCancel" class="tool-button">Cancel</button>
             </div>
             <div id="aiSignedIn" hidden>
-              <div class="ai-row">
-                <button id="aiAsk" class="button">Ask ChatGPT</button>
-                <select id="aiModel" class="compact-select" aria-label="ChatGPT model"></select>
-                <select id="aiEffort" class="compact-select" aria-label="Effort" title="How long ChatGPT thinks before answering. Lower is faster and uses less of your plan; higher suits hard questions"></select>
-                <select id="aiScope" class="compact-select" aria-label="Pages to include" title="More pages use more of your plan">
-                  <option value="selection">This page</option>
-                  <option value="near" selected>Nearby pages</option>
-                  <option value="wide">Marked page ±5 pages</option>
-                </select>
-                <label class="ai-switch" title="Sends a picture of each included page, so ChatGPT can see figures, equations and scans. Uses more of your plan"><input id="aiImages" type="checkbox" />Page images</label>
-                <label class="ai-switch" title="ChatGPT may look for illustrations online, which uses a little more of your plan"><input id="aiPictures" type="checkbox" />Find pictures</label>
-              </div>
-              <div id="aiDraft" class="ai-draft" aria-live="off" hidden></div>
-              <p id="aiUsage" hidden></p>
-              <div class="ai-more">
-              <details>
-                <summary>What is sent when I ask?</summary>
-                <p>Your question, the marked text, the document name, and the text and pictures of the pages you chose go to OpenAI. Lower effort, fewer pages, or turning <b>Page images</b> off uses less of your plan, but without images ChatGPT cannot see figures. The PDF file itself is not sent.</p>
-                <p>With <b>Find pictures</b>, ChatGPT may search the web for illustrations, and this computer downloads them from the sites they are on. This uses a little more.</p>
-              </details>
-              <a id="aiManage" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" title="Opens your ChatGPT usage in a small window">Manage usage</a>
-              </div>
               <div class="ai-account">
                 <span id="aiAvatar" class="ai-avatar" aria-hidden="true"></span>
                 <div class="ai-who">
@@ -349,7 +359,6 @@
               <button id="aiLogoutAll" class="button">Sign out all accounts here</button>
             </details>
             <p id="aiStorage" role="status" hidden></p>
-            <p id="aiMessage" class="ai-message" role="status"></p>
           </section>
           <div class="ask-images">
             <div id="answerThumbs" aria-label="Answer images"></div>
@@ -431,7 +440,7 @@
     </dialog>
     <dialog id="aiWelcome" aria-labelledby="aiWelcomeTitle">
       <h2 id="aiWelcomeTitle">You're using your ChatGPT plan</h2>
-      <p>Questions you send with <b>Ask ChatGPT</b> count toward your ChatGPT plan. You can review usage and set limits for Margin in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT settings</a>.</p>
+      <p>Questions you send to a ChatGPT model count toward your ChatGPT plan. You can review usage and set limits for Margin in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT settings</a>.</p>
       <p>Each one sends your question, the marked sentence, the document name, and the text and pictures of the pages you choose to OpenAI. ChatGPT may also look for pictures online. You can turn off either kind of picture. Nothing is sent until you ask.</p>
       <form method="dialog"><button class="button">Got it</button></form>
     </dialog>
@@ -461,6 +470,7 @@
         ×</button
       ><span class="eyebrow">A SMALL GUIDE</span>
       <button id="appFromHelp" class="button" hidden>App: updates, uninstall</button>
+      <button id="claudeFromHelp" class="button" hidden>Connect Claude</button>
       <h2>Find your reading rhythm.</h2>
       <p class="shortcut-intro">Click a key to change it, then press the new one, alone or with others such as <kbd data-combo="Mod+Shift+k"></kbd>. Changes are kept in <span id="shortcutPlace">this browser</span>.</p>
       <p id="shortcutMessage" role="status"></p>
@@ -522,6 +532,28 @@
       <h3>Uninstall</h3>
       <p>Removes the app and everything it kept for itself in <span id="appFolder"></span>. Your PDFs stay where they are, with their marks.</p>
       <button id="uninstallButton" class="button danger">Uninstall Margin…</button>
+    </dialog>
+    <dialog id="claudeDialog">
+      <button id="closeClaude" class="icon-button close-dialog" aria-label="Close">×</button>
+      <span class="eyebrow">CONNECT CLAUDE</span>
+      <h2>Ask Claude about what you are reading</h2>
+      <p>Chat in the Claude app on this computer, with your own Claude account. Claude sees the PDF that is open here and the sentence you are on.</p>
+      <label class="app-choice"><input id="claudeOn" class="pill-switch" type="checkbox" /> Let Claude read along in Margin</label>
+      <p id="claudeState" role="status"></p>
+      <h3>Set it up once</h3>
+      <ol>
+        <li>Install the <a href="https://claude.com/download" target="_blank" rel="noopener noreferrer">Claude app</a> and sign in.</li>
+        <li>Save the extension: <button id="claudeFile" class="button">Save Margin.mcpb</button></li>
+        <li>Double-click the saved file and choose <b>Install</b> in Claude.</li>
+      </ol>
+      <h3>Then ask, for example</h3>
+      <ul>
+        <li>Explain the sentence I am on in Margin.</li>
+        <li>Answer my open questions in Margin and write the answers there.</li>
+        <li>Quiz me on what I highlighted.</li>
+      </ul>
+      <h3>What Claude can do</h3>
+      <p>It reads pages, your marks, notes and answers, and only when a chat calls for it. What it reads goes to Anthropic. It can add answers and notes, which <b>Undo</b> takes back. It cannot delete anything, change your own words, or see other files.</p>
     </dialog>
     <div id="updateNotice" role="status" hidden>
       <span id="updateNoticeText"></span>

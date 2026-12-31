@@ -44,7 +44,7 @@ async function spotlight(name) {
 /** `hosts` and `origins` name the only page that may ask; the app has its own. PDFs in
  *  `private` folders are refused: the app deletes those folders when it is removed. */
 export function createLibrary({ dataDir = defaultDataDir(), port, hosts = [`127.0.0.1:${port}`, `localhost:${port}`],
-  origins = hosts.map(host => `http://${host}`), root, picker = macPicker(), find = spotlight, chatgpt = null, private: reserved = [] } = {}) {
+  origins = hosts.map(host => `http://${host}`), root, picker = macPicker(), find = spotlight, chatgpt = null, claude = null, claudeCode = null, private: reserved = [] } = {}) {
   const token = randomBytes(24).toString("hex");
   const at = (...parts) => join(dataDir, ...parts);
   let entries = null, dialog = null, queue = Promise.resolve();
@@ -215,8 +215,10 @@ export function createLibrary({ dataDir = defaultDataDir(), port, hosts = [`127.
     };
     guard(req, kind !== "session");
     if (parts.length > 2) throw new HttpError(404, "Not found");
-    if (kind === "session" && method === "GET") return json({ token, picker: Boolean(picker), folder: shown(dataDir), chatgpt: Boolean(chatgpt) });
+    if (kind === "session" && method === "GET") return json({ token, picker: Boolean(picker), folder: shown(dataDir), chatgpt: Boolean(chatgpt), claude: Boolean(claude), claudeCode: Boolean(claudeCode) });
     if (kind === "chatgpt" && chatgpt) return chatgpt.route(req, res, id, { json, body: () => jsonBody(req) });
+    if (kind === "claude-code" && claudeCode) return claudeCode.route(req, res, id, { json, body: () => jsonBody(req) });
+    if (kind === "claude" && claude) return claude.route(req, res, id, { json, body: () => jsonBody(req) });
     if (kind === "open" && method === "POST") {
       const path = await pick(p => p.open());
       return json(path ? await describe(await register(path)) : { cancelled: true });

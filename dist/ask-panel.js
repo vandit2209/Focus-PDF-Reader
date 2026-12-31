@@ -136,6 +136,15 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     $(field).addEventListener('change', store);
     $(field).addEventListener('blur', () => { store(); edit(null); });
   }
+  /** Adds below anything already written, as one undoable change. */
+  function append(target, { text, images: added = [] }) {
+    if (id !== target) return;
+    const written = $('askAnswer').value.trimEnd(), answer = written ? `${written}\n\n${text}` : text;
+    $('askAnswer').value = answer;
+    editing = false;
+    edit(target, { answer, ...(added.length ? { images: [...(current().images || []), ...added].slice(0, 40) } : {}) });
+    showAnswer();
+  }
   assistant?.attach({
     current,
     mark() { flush(); return current(); },
@@ -151,15 +160,7 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
       }
       return { text: placePictures(text, [...names.keys()], p => names.get(p)).text, images: added };
     },
-    /** Adds below anything already written, as one undoable change. */
-    answer(target, { text, images: added }) {
-      if (id !== target) return;
-      const written = $('askAnswer').value.trimEnd(), answer = written ? `${written}\n\n${text}` : text;
-      $('askAnswer').value = answer;
-      editing = false;
-      edit(target, { answer, ...(added.length ? { images: [...(current().images || []), ...added].slice(0, 40) } : {}) });
-      showAnswer();
-    },
+    answer: append,
   });
   async function addFiles(files) {
     const target = id, wanted = [...files].filter(file => file.type.startsWith('image/'));
@@ -249,5 +250,5 @@ export function createAskPanel({ find, list, edit, remove, goTo, images, documen
     void addFiles(files);
   });
   const fitWidth = sizePanel({ panel, handle: $('askResize'), store: 'margin:ask-width', onLayout });
-  return { open, close, sync, flush, addFiles, get id() { return id; } };
+  return { open, close, sync, flush, append, addFiles, get id() { return id; } };
 }

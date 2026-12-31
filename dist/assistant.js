@@ -2,31 +2,32 @@ import { app } from './desktop.js';
 import { drawPage } from './page-image.js';
 import { placePictures, renderRich } from './rich-text.js';
 
-/** "Ask ChatGPT" in the question panel. Sign-in and tokens live in the local server
+/** Asking ChatGPT or Claude in the question panel. The ChatGPT sign-in and tokens live in the local server
  * (scripts/chatgpt.mjs); without it, as on the website, this stays hidden. */
-export function createAssistant({ ready, context, toast, document: currentPdf, download }) {
+export function createAssistant({ ready, claudeReady = Promise.resolve(null), context, toast, document: currentPdf, download }) {
   const $ = id => document.getElementById(id);
-  let service = null, status = null, panel = null, running = null, poll = 0, modelsFor = null, models = [], lastTokens = null;
+  let service = null, status = null, panel = null, running = null, poll = 0, modelsFor = null, models = [];
+  const lastTokens = {};
   const remember = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const say = text => { $('aiMessage').textContent = text; };
 
   // ---- What Margin itself has used today; the plan's own limits are only on OpenAI's page.
   const today = () => new Date().toLocaleDateString('en-CA');
-  function used() {
-    try { const saved = JSON.parse(recall('margin:chatgpt-usage')); if (saved?.day === today()) return saved; } catch {}
+  function used(who) {
+    try { const saved = JSON.parse(recall(`margin:${who}-usage`)); if (saved?.day === today()) return saved; } catch {}
     return { day: today(), questions: 0, tokens: 0 };
   }
   const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-  function showUsage(last) {
-    const { questions, tokens } = used();
+  function showUsage() {
+    const who = chosen(), { questions, tokens } = used(who), last = lastTokens[who];
     $('aiUsage').hidden = !questions;
     $('aiUsage').textContent = `${last ? `This answer: ${count(last.total, 'token')} (${last.sent.toLocaleString()} sent) · ` : ''}Margin today: ${count(questions, 'question')}, ${count(tokens, 'token')}`;
   }
-  function addUsage(tokens) {
-    const now = used();
-    remember('margin:chatgpt-usage', JSON.stringify({ day: now.day, questions: now.questions + 1, tokens: now.tokens + (tokens?.total || 0) }));
-    showUsage(tokens);
+  function addUsage(tokens, who) {
+    const now = used(who);
+    remember(`margin:${who}-usage`, JSON.stringify({ day: now.day, questions: now.questions + 1, tokens: now.tokens + (tokens?.total || 0) }));
+    showUsage();
   }
   function button(label, account) {
     const node = document.createElement('button');
@@ -35,15 +36,41 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
     node.onclick = () => signIn(account);
     return node;
   }
-  // ---- Other panels that use the same account, such as Study mode
+  // ---- Other panels that use the same accounts, such as Study mode
   const watchers = [], pickers = [];
-  const changed = () => { for (const watcher of watchers) watcher(); };
+  const changed = () => { pickers.forEach(showModels); showAsk(); for (const watcher of watchers) watcher(); };
+  let claudeService = null, claudeModels = [], looking = 2; // How many of ChatGPT and Claude are still being looked for.
+  const found = () => { looking--; changed(); };
+  const chatgptReady = () => Boolean(status?.signedIn && status.planEnabled && !status.pending && models.length);
+  /** Models of both services in one menu. The id says whose a model is. */
+  const isClaude = id => id.startsWith('claude:');
+  const everyone = () => [...chatgptReady() ? models.map(m => ({ ...m, group: 'ChatGPT' })) : [], ...claudeModels.map(m => ({ ...m, id: `claude:${m.id}`, group: 'Claude' }))];
+  /** Nothing is sent before the model chosen last time had its chance to appear. */
+  const settled = (all, last) => all.length > 0 && (!looking || all.some(m => m.id === last));
+  function studyState() {
+    const all = everyone(), last = recall('margin:study-model') ?? recall('margin:chatgpt-model'), signedIn = settled(all, last);
+    return { available: Boolean(service) || claudeModels.length > 0, chatgpt: Boolean(service), signedIn, looking: !signedIn && looking > 0, pending: Boolean(status?.pending),
+      /** The service used so far is gone, and only the other one is left. */
+      replaced: Boolean(signedIn && last && !all.some(m => isClaude(m.id) === isClaude(last))) };
+  }
+  // ---- The question panel follows the model chosen: its choices and what it says is sent.
+  const chosen = () => isClaude($('aiModel').value) ? 'claude' : 'chatgpt';
+  function showAsk() {
+    const all = everyone(), who = chosen();
+    $('aiPanel').hidden = !service && !all.length;
+    $('aiAskBox').hidden = !running && !settled(all, recall('margin:chatgpt-model'));
+    $('aiSignedIn').hidden = who === 'claude' || !status?.signedIn || !status.planEnabled || status.pending;
+    for (const node of $('aiPanel').querySelectorAll('[data-who]')) node.hidden = node.dataset.who !== who;
+    $('aiImagesLabel').title = who === 'claude' ? 'Sends a picture of the marked page, and of pages without text, so Claude can see figures and equations. A picture uses about as much of your plan as two to three pages of text'
+      : 'Sends a picture of each included page, so ChatGPT can see figures, equations and scans. Uses more of your plan';
+    $('aiManage').href = who === 'claude' ? 'https://claude.ai/settings/usage' : 'https://chatgpt.com/settings/usage';
+    if (running) return;
+    $('aiAsk').textContent = 'Ask AI';
+    showUsage();
+  }
   function render() {
     const usable = status.signedIn && status.planEnabled;
-    $('aiPanel').hidden = false;
-    if (!running) showUsage(lastTokens);
     $('aiPending').hidden = !status.pending;
-    $('aiSignedIn').hidden = status.pending || !usable;
     $('aiSignedOut').hidden = status.pending || usable;
     const saved = status.accounts;
     const warnings = {
@@ -90,35 +117,43 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
   }
   const EFFORTS = { none: 'No thinking', minimal: 'Minimal effort', low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Maximum effort' };
   /** Each model has its own levels. The choice is kept for models that have it. */
-  function showEfforts({ model, effort, store } = own) {
-    const { efforts = [], usual } = models.find(m => m.id === model.value) ?? {}, last = recall(`${store}-effort`) ?? recall('margin:chatgpt-effort');
+  function showEfforts({ model, effort, store, chosen }) {
+    const { efforts = [], usual } = everyone().find(m => m.id === model.value) ?? {}, last = chosen.effort ?? recall(`${store}-effort`) ?? recall('margin:chatgpt-effort');
     effort.replaceChildren(new Option(usual ? `Usual effort (${EFFORTS[usual].replace(' effort', '').toLowerCase()})` : 'Usual effort', ''), ...efforts.map(e => new Option(EFFORTS[e], e)));
     effort.value = efforts.includes(last) ? last : '';
     effort.hidden = !efforts.length;
   }
   function showModels(picker) {
-    picker.model.replaceChildren(...models.map(m => new Option(m.name, m.id)));
-    const last = recall(`${picker.store}-model`) ?? recall('margin:chatgpt-model');
-    if (models.some(m => m.id === last)) picker.model.value = last;
+    const { model, store, chosen } = picker, found = everyone(), now = JSON.stringify(found);
+    if (picker.listed === now) return; // An open menu is left alone.
+    picker.listed = now;
+    const groups = [...new Set(found.map(m => m.group))], option = m => new Option(m.name, m.id);
+    model.replaceChildren(...groups.length < 2 ? found.map(option) : groups.map(label => {
+      const group = document.createElement('optgroup');
+      group.label = label;
+      group.append(...found.filter(m => m.group === label).map(option));
+      return group;
+    }));
+    const last = chosen.model ?? recall(`${store}-model`) ?? recall('margin:chatgpt-model');
+    if (found.some(m => m.id === last)) model.value = last;
     showEfforts(picker);
   }
   /** A pair of menus for the model and its effort, remembered under `store`. */
-  function choices(picker) {
+  function choices(menus) {
+    const picker = { ...menus, chosen: {} }, { model, effort, store, chosen } = picker;
     pickers.push(picker);
-    picker.model.onchange = () => { remember(`${picker.store}-model`, picker.model.value); showEfforts(picker); };
-    picker.effort.onchange = () => remember(`${picker.store}-effort`, picker.effort.value);
+    model.onchange = () => { remember(`${store}-model`, chosen.model = model.value); showEfforts(picker); changed(); };
+    effort.onchange = () => remember(`${store}-effort`, chosen.effort = effort.value);
     showModels(picker);
     return picker;
   }
-  const own = choices({ model: $('aiModel'), effort: $('aiEffort'), store: 'margin:chatgpt' });
+  choices({ model: $('aiModel'), effort: $('aiEffort'), store: 'margin:chatgpt' });
   async function loadModels() {
     const account = status.active;
     const found = await service.models();
     if (account !== status.active) return;
     models = found;
     modelsFor = account;
-    pickers.forEach(showModels);
-    $('aiAsk').disabled = !models.length;
     if (!models.length) say('No ChatGPT models are available to this account.');
     changed();
   }
@@ -147,13 +182,15 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
       }
     } finally { canvas.width = canvas.height = 0; }
   }
+  /** Sends a request to the service whose model it names. */
+  const send = (action, { model, ...request }, handlers) => isClaude(model) ? claudeService[action]({ ...request, model: model.slice(7) }, handlers) : service[action]({ ...request, model }, handlers);
+  const draft = $('aiDraft');
   async function askNow() {
     if (running) return stop();
     const mark = panel.mark();
     if (!mark) return;
     if (!mark.note?.trim()) { say('Write a question first.'); $('askQuestion').focus(); return; }
-    const run = running = { controller: new AbortController(), text: '', discard: false, pictures: [] };
-    const draft = $('aiDraft');
+    const who = chosen(), run = running = { controller: new AbortController(), text: '', discard: false, pictures: [] };
     say('');
     draft.hidden = false;
     draft.textContent = 'Thinking…';
@@ -167,10 +204,12 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
       if (following) draft.scrollTop = draft.scrollHeight;
     }, 120); };
     try {
-      const request = { ...await context(mark, $('aiScope').value), page: mark.start.page + 1, question: mark.note, model: $('aiModel').value, effort: $('aiEffort').value, pictures: $('aiPictures').checked };
+      const request = { ...await context(mark, $('aiScope').value), page: mark.start.page + 1, question: mark.note, model: $('aiModel').value, effort: $('aiEffort').value, ...(who === 'chatgpt' ? { pictures: $('aiPictures').checked } : {}) };
+      let tokens = null;
       if (mark.pageQuestion) request.sentence = '';
-      if ($('aiImages').checked) await addImages(request.pages, run.controller.signal);
-      if (!run.controller.signal.aborted) lastTokens = await service.ask(request, { signal: run.controller.signal, onText(text) {
+      // A picture costs more than a page of text, so Claude gets only those of the marked page and of pages without text.
+      if ($('aiImages').checked) await addImages(who === 'claude' ? request.pages.filter(page => page.number === request.page || !page.text.trim()) : request.pages, run.controller.signal);
+      if (!run.controller.signal.aborted) tokens = await send('ask', request, { signal: run.controller.signal, onText(text) {
         if (run.discard) return;
         run.text += text;
         paint();
@@ -180,7 +219,7 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
         run.pictures.push({ ...info, file, key: `new-${run.pictures.length}`, url: URL.createObjectURL(file) });
         paint();
       }, onNotice: say });
-      if (!run.controller.signal.aborted) addUsage(lastTokens);
+      if (!run.controller.signal.aborted) { lastTokens[who] = tokens; addUsage(tokens, who); }
     } catch (error) { failure = run.controller.signal.aborted ? null : error; }
     // A stopped or interrupted answer keeps what had arrived. Storing comes first, so
     // the draft stays until the finished answer can replace it.
@@ -192,12 +231,12 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
       draft.hidden = true;
       draft.richTurn = (draft.richTurn || 0) + 1; // Drops a late repaint.
       draft.textContent = '';
-      $('aiAsk').textContent = 'Ask ChatGPT';
+      showAsk();
     }
     if (run.discard) return;
     if (kept) panel.answer(mark.id, kept);
     if (failure) {
-      await refresh().catch(() => {}); // The sign-in may have ended.
+      await (who === 'claude' ? findClaude() : refresh()).catch(() => {}); // The sign-in may have ended.
       say(failure.message);
     }
   }
@@ -330,10 +369,22 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
     running.controller.abort();
     if (!discard) return;
     running = null;
-    $('aiDraft').hidden = true;
-    $('aiAsk').textContent = 'Ask ChatGPT';
+    draft.hidden = true;
+    showAsk();
   }
   $('aiAsk').onclick = () => void askNow();
+  // ---- Claude, through the Claude Code on this computer
+  async function findClaude() {
+    const found = await claudeService.status(), usable = found.installed && found.signedIn;
+    claude.hidden = usable; // Copying by hand is only for when Claude cannot be asked here.
+    $('claudeSetup').hidden = usable;
+    $('claudeSetupText').innerHTML = found.installed ? 'Claude Code is on this computer but not signed in. Open it, sign in, then you can ask Claude right here.'
+      : 'To ask Claude right here with your own plan, install <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer">Claude Code</a> and sign in to it once.';
+    claudeModels = usable ? found.models : [];
+    changed();
+  }
+  $('claudeAgain').onclick = () => findClaude().catch(error => { $('claudeSetupText').textContent = error.message; });
+  void claudeReady.then(service => { claudeService = service; if (service) return findClaude(); }).catch(() => {}).finally(found);
   const pages = recall('margin:chatgpt-scope') || (recall('margin:chatgpt-page-only') === '1' ? 'selection' : 'near'); // The older setting.
   if (['selection', 'near', 'wide'].includes(pages)) $('aiScope').value = pages;
   $('aiScope').onchange = e => remember('margin:chatgpt-scope', e.target.value);
@@ -360,15 +411,13 @@ export function createAssistant({ ready, context, toast, document: currentPdf, d
   }
   $('aiSignOut').onclick = () => endSession(service.logout);
   $('aiLogoutAll').onclick = () => endSession(service.logoutAll);
-  void ready.then(async found => {
-    if (!(service = found)) return;
-    $('aiPanel').hidden = false;
-    $('aiSignedOut').hidden = true;
+  void ready.then(async given => {
+    if (!(service = given)) return;
     await refresh();
-  }).catch(error => say(error.message));
-  return { stop, questionChanged, attach(target) { panel = target; }, choices, signIn: () => signIn(), refresh: () => refresh().catch(() => {}),
-    onChange(watcher) { watchers.push(watcher); if (status) watcher(); },
-    state: () => ({ available: Boolean(service), signedIn: Boolean(status?.signedIn && status.planEnabled && !status.pending && models.length), pending: Boolean(status?.pending) }),
-    study: (request, handlers) => service.study(request, handlers),
-    addUsage(tokens) { addUsage(tokens); return { today: used().tokens }; } };
+  }).catch(error => say(error.message)).finally(found);
+  return { stop, questionChanged, attach(target) { panel = target; }, choices, signIn: () => signIn(), refresh: () => Promise.allSettled([service && refresh(), claudeService && findClaude()]),
+    onChange(watcher) { watchers.push(watcher); watcher(); },
+    state: studyState, isClaude,
+    study: (request, handlers) => send('study', request, handlers),
+    addUsage(tokens, model) { const who = isClaude(model) ? 'claude' : 'chatgpt'; if (!recall('margin:study-model')) remember('margin:study-model', model); addUsage(tokens, who); return { today: used(who).tokens }; } };
 }

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { createLibrary } from '../scripts/library.mjs';
 import { createServer } from '../scripts/server.mjs';
 import { createChatGPT } from '../scripts/chatgpt.mjs';
+import { createClaudeCode } from '../scripts/claude-code.mjs';
 import { fakeOpenAI } from './fake-openai.mjs';
 
 const PAPER = process.env.STUDY_PAPER || 'tests/math-paper.pdf', SHOTS = process.env.STUDY_SHOTS;
@@ -13,7 +14,7 @@ const answer = (text, block) => [{ type: 'response.output_text.delta', delta: te
 
 const tab = (page, name) => page.locator('#studyTabs').getByRole('tab', { name }).click();
 /** A paper, a stand-in for ChatGPT, and what it was asked. */
-async function studying({ page, context }, run) {
+async function studying({ page, context, claude = null }, run) {
   const dataDir = await mkdtemp(join(tmpdir(), 'margin-study-')), root = resolve('dist'), fake = fakeOpenAI(), errors = [];
   const reply = { block: null, hold: null };
   let library;
@@ -32,7 +33,7 @@ async function studying({ page, context }, run) {
   const server = createServer({ root, library: { handle: (...args) => library.handle(...args) } });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
-  library = createLibrary({ dataDir, port, root, find: async () => [], picker: null, chatgpt: createChatGPT({ dataDir, fetch: fake.fetch }) });
+  library = createLibrary({ dataDir, port, root, find: async () => [], picker: null, chatgpt: createChatGPT({ dataDir, fetch: fake.fetch }), ...(claude ? { claudeCode: createClaudeCode({ dataDir, find: async () => claude.program }) } : {}) });
   page.on('pageerror', e => errors.push(e.message));
   const openPaper = async () => {
     await page.goto(`http://127.0.0.1:${port}`);
@@ -56,9 +57,7 @@ test('study a paper: try, explain, go deeper, predict, move on, and come back la
   await page.locator('#studyContinue').click();
   await page.getByRole('button', { name: 'Got it' }).click();
   await expect(page.locator('#studyModel option')).toHaveText(['Big model', 'Small model']);
-  await tab(page, 'Settings');
   await page.locator('#studyEffort').selectOption('low');
-  await tab(page, 'Read');
   await shot('1-intro');
   expect(fake.requests.some(r => r.pathname === '/v1/responses')).toBe(false); // Nothing is sent before Start.
   await page.locator('#studyStart').click();
@@ -392,4 +391,102 @@ test('the website has no Study mode', async ({ page }) => {
   await page.locator('#fileInput').setInputFiles('dist/sample.pdf');
   await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
   await expect(page.locator('#studyButton')).toBeHidden();
+});
+test.describe('with Claude', () => {
+  test.skip(process.platform === 'win32', 'The stand-in is a script');
+  const program = resolve('tests/fake-claude.mjs');
+  let log;
+  test.beforeEach(async () => { log = join(await mkdtemp(join(tmpdir(), 'margin-study-claude-')), 'asked.json'); process.env.FAKE_CLAUDE_LOG = log; });
+  test.afterEach(async () => { delete process.env.FAKE_CLAUDE_LOG; await rm(join(log, '..'), { recursive: true, force: true }); });
+  const toClaude = async () => (await readFile(`${log}.all`, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line)).map(({ args, input }) => {
+    const after = name => args[args.indexOf(name) + 1];
+    return { instructions: after('--system-prompt'), model: after('--model'), effort: args.includes('--effort') ? after('--effort') : '', content: input.message.content };
+  });
+
+  test('Claude alone is enough to study, and can be found later', ({ page, context }) => {
+    const claude = { program: null };
+    return studying({ page, context, claude }, async ({ fake, errors, openPaper, shot }) => {
+      await openPaper();
+      await page.locator('#studyButton').click();
+      await expect(page.locator('#studySignIn')).toBeVisible();
+      await expect(page.locator('#studyWho')).toBeHidden();
+      await page.locator('#studyFindClaude').click();
+      await expect(page.locator('#studyMessage')).toContainText('was not found');
+      claude.program = program;
+      await page.locator('#studyFindClaude').click();
+      await expect(page.locator('#studySignIn')).toBeHidden();
+      await expect(page.locator('#studyModel option')).toHaveText(['Claude Sonnet 7', 'Claude Sonnet 5.6', 'Claude Sonnet 5.5', 'Claude Sonnet 5', 'Claude Opus 7.1', 'Claude Opus 5.6', 'Claude Opus 5', 'Claude Haiku 6.5', 'Claude Haiku 5.5', 'Claude Haiku 4.5']);
+      await expect(page.locator('#studyIntroText')).toContainText('Then Claude explains it');
+      await page.locator('#studyModel').selectOption({ label: 'Claude Sonnet 7' });
+      await page.locator('#studyEffort').selectOption('medium');
+      await shot('claude-intro');
+      await page.locator('#studyStart').click();
+      await expect(page.locator('#studyLook')).toHaveText('What problem is named here?');
+      await page.locator('#studyIRead').click();
+      await expect(page.locator('.study-turn')).toHaveCount(1);
+      await expect(page.locator('.study-turn')).toContainText('It is so');
+      await expect(page.locator('#studyPredictText')).toHaveText('What is a backup?');
+      await shot('claude-step');
+      const sent = await toClaude(), step = sent.find(s => s.content.at(-1).text.includes('## '));
+      expect(sent[0].instructions).toMatch(/^You prepare/);
+      expect([step.model, step.effort]).toEqual(['claude-sonnet-7', 'medium']);
+      await tab(page, 'Settings');
+      await expect(page.locator('#studyWho')).toBeVisible();
+      await expect(page.locator('#studyUsage')).toContainText('Margin today with Claude');
+      // The choice is still there after opening Margin again.
+      await openPaper();
+      await page.locator('#studyButton').click();
+      await expect(page.locator('.study-turn')).toHaveCount(1);
+      await expect(page.locator('#studyModel')).toHaveValue('claude:claude-sonnet-7');
+      await expect(page.locator('#studyEffort')).toHaveValue('medium');
+      expect(fake.requests?.filter(r => String(r.url ?? r).includes('/responses')) ?? []).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  });
+  test('the model can go from ChatGPT to Claude in the middle of a paper', ({ page, context }) => studying({ page, context, claude: { program } }, async ({ errors, fake, asked, openPaper, shot }) => {
+    await context.route('https://auth.openai.com/**', route => route.fulfill({ status: 302, headers: { location: fake.approve(route.request().url()) } }));
+    await openPaper();
+    await page.keyboard.press('q'); await page.keyboard.press('q');
+    await page.locator('#aiAccounts button').first().click();
+    await page.getByRole('button', { name: 'Got it' }).click();
+    // The question panel has the same menu, and everything around it follows the choice.
+    await expect(page.locator('#aiModel option')).toHaveText(['Big model', 'Small model', 'Claude Sonnet 7', 'Claude Sonnet 5.6', 'Claude Sonnet 5.5', 'Claude Sonnet 5', 'Claude Opus 7.1', 'Claude Opus 5.6', 'Claude Opus 5', 'Claude Haiku 6.5', 'Claude Haiku 5.5', 'Claude Haiku 4.5']);
+    await expect(page.locator('#aiAsk')).toHaveText('Ask AI');
+    await expect(page.locator('#aiSignedIn')).toBeVisible();
+    await page.locator('#askQuestion').fill('Which one?');
+    await shot('ask-chatgpt');
+    await page.locator('#aiModel').selectOption({ label: 'Claude Sonnet 7' });
+    await expect(page.locator('#aiAsk')).toHaveText('Ask AI');
+    await expect(page.locator('#aiSignedIn')).toBeHidden();
+    await expect(page.locator('#aiPictures')).toBeHidden();
+    await page.locator('#aiAsk').click();
+    await expect(page.locator('#askAnswer')).toHaveValue('It is **so**, with $x^2$.');
+    await shot('ask-claude');
+    await page.locator('#aiModel').selectOption({ label: 'Big model' });
+    await expect(page.locator('#aiUsage')).toBeHidden(); // Each service has its own count.
+    await rm(`${log}.all`);
+    await page.locator('#studyButton').click();
+    await expect(page.locator('#studyModel optgroup')).toHaveCount(2);
+    await expect(page.locator('#studyModel option')).toHaveText(['Big model', 'Small model', 'Claude Sonnet 7', 'Claude Sonnet 5.6', 'Claude Sonnet 5.5', 'Claude Sonnet 5', 'Claude Opus 7.1', 'Claude Opus 5.6', 'Claude Opus 5', 'Claude Haiku 6.5', 'Claude Haiku 5.5', 'Claude Haiku 4.5']);
+    await page.locator('#studyStart').click();
+    await page.locator('#studyIRead').click();
+    await expect(page.locator('.study-turn')).toHaveCount(1);
+    expect(asked).toHaveLength(1);
+    expect(await toClaude()).toEqual([]);
+    await page.locator('#studyModel').selectOption({ label: 'Claude Opus 7.1' });
+    await page.locator('#studyAsk').fill('And why?');
+    await page.locator('#studySend').click();
+    await expect(page.locator('.study-turn')).toHaveCount(2);
+    await shot('claude-both');
+    expect(asked).toHaveLength(1);
+    const question = (await toClaude()).find(s => s.content.at(-1).text.includes('And why?'));
+    expect(question.model).toBe('claude-opus-7-1');
+    expect(question.content.at(-1).text).toContain('Explanation 1'); // It is told what ChatGPT explained.
+    // When the chosen service goes away, the reader is told before the other one takes over.
+    await page.locator('#studyModel').selectOption({ label: 'Small model' });
+    await page.evaluate(() => document.getElementById('aiSignOut').click());
+    await expect(page.locator('#studyMessage')).toHaveText('ChatGPT is not available now. If you go on, Claude explains.');
+    await expect(page.locator('#studyModel option')).toHaveCount(10);
+    expect(errors).toEqual([]);
+  }));
 });

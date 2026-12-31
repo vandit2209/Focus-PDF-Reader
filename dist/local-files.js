@@ -77,6 +77,19 @@ export async function connectLibrary() {
     putShortcuts: value => call('shortcuts', { method: 'PUT', body: JSON.stringify(value), keepalive: true }),
     putImage: (id, blob) => call(`images/${id}`, { method: 'PUT', body: blob }),
     getImage: async id => (await call(`images/${id}`)).blob(),
+    /** Questions answered by the Claude Code on this computer; null when the server has no support. */
+    claudeCode: session.claudeCode ? {
+      status: () => json('claude-code/status'),
+      ask: (request, handlers) => stream('claude-code/ask', request, handlers),
+      study: (request, handlers) => stream('claude-code/study', request, handlers),
+    } : null,
+    /** The connection to the Claude app (claude.js); null when the server has no support. */
+    claude: session.claude ? {
+      status: () => json('claude/status'),
+      switch: on => post('claude/switch', { on }),
+      next: (request, signal) => json('claude/next', { method: 'POST', body: JSON.stringify(request), signal }),
+      answer: value => post('claude/answer', value),
+    } : null,
     /** Questions answered with the reader's own ChatGPT plan; null when the server has no support. */
     chatgpt: session.chatgpt ? {
       status: () => json('chatgpt/status'),

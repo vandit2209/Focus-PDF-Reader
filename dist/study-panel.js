@@ -7,7 +7,7 @@ import { conceptsAt, contextFor, placeOf, readMap, readRecord, saidByReader, sho
 
 const UNDO_FOR = 10000; // Milliseconds a removed question can be brought back.
 
-/** Study mode: the paper one passage at a time. The reader tries it, ChatGPT explains,
+/** Study mode: the paper one passage at a time. The reader tries it, ChatGPT or Claude explains,
  * and the reader chooses what to go deeper into or moves on. The conversation is kept
  * in Margin's folder, one file per PDF. It never changes the PDF or its marks.
  * `doc` is the open document; see app.js. */
@@ -112,13 +112,15 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     $('studyFoot').hidden = view !== 'read' || !started || $('studyChoose').hidden;
   }
   function render() {
-    const ready = Boolean(session), { signedIn, pending } = assistant.state(), started = ready && session.record.started, here = passage();
-    $('studySignIn').hidden = signedIn;
+    const ready = Boolean(session), { signedIn, pending, looking, chatgpt } = assistant.state(), started = ready && session.record.started, here = passage();
+    $('studySignIn').hidden = signedIn || looking;
+    $('studyWho').hidden = !signedIn;
+    $('studyContinue').hidden = !chatgpt;
     $('studyContinue').disabled = pending;
     $('studyContinue').textContent = pending ? 'Finish signing in on the OpenAI tab…' : 'Continue with ChatGPT';
     $('studyIntro').hidden = started;
     if (!started) $('studyIntroText').textContent = ready
-      ? `Read this paper with a tutor: ${session.passages.length} short passages. You try each one first. Then ChatGPT explains it, and you choose what to go deeper into. To begin, it reads the paper once.`
+      ? `Read this paper with a tutor: ${session.passages.length} short passages. You try each one first. Then ${signedIn ? tutor() : 'your tutor'} explains it, and you choose what to go deeper into. To begin, it reads the paper once.`
       : 'Finding the passages of this paper…';
     $('studyStart').hidden = !ready;
     $('studyStart').disabled = !signedIn;
@@ -245,7 +247,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     for (const name of names) if (!rows.has(ideaKey(name))) rows.set(ideaKey(name), { name, value: known.get(ideaKey(name))?.value ?? null });
     const all = [...rows.values()], sure = all.map(r => r.value).filter(v => v !== null);
     $('studyLevelsShort').textContent = sure.length ? `${Math.round(sure.reduce((a, b) => a + b) / sure.length)}%` : '';
-    $('studyKnowNote').textContent = !all.length ? 'The ideas of this passage appear here once ChatGPT has read the paper.'
+    $('studyKnowNote').textContent = !all.length ? 'The ideas of this passage appear here once your tutor has read the paper.'
       : `The ideas behind this passage, and others you met in this paper. ${sure.length < all.length ? 'A “?” fills in as you answer Predict questions. ' : ''}Move a slider if it is wrong.`;
     const signature = JSON.stringify([key, all]);
     if (signature === levelsDrawn) return;
@@ -298,7 +300,8 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     const run = jobs[name] = { of, controller: new AbortController() }, low = [...$('studyEffort').options].find(o => o.value === 'low');
     let answer = '';
     try {
-      assistant.addUsage(await assistant.study({ title: of.record.name, ...choice(), ...(low ? { effort: 'low' } : {}), ...request }, { signal: run.controller.signal, onText: piece => { answer += piece; }, onNotice() {} }));
+      const chosen = choice();
+      assistant.addUsage(await assistant.study({ title: of.record.name, ...chosen, ...(low ? { effort: 'low' } : {}), ...request }, { signal: run.controller.signal, onText: piece => { answer += piece; }, onNotice() {} }), chosen.model);
       return answer;
     } catch { return null; } finally { if (jobs[name] === run) delete jobs[name]; }
   }
@@ -403,7 +406,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     box.append(row, form);
     return box;
   }
-  /** Takes a question and its answer out of the conversation, so ChatGPT is no longer told of them. */
+  /** Takes a question and its answer out of the conversation, so the tutor is no longer told of them. */
   function remove(turn) {
     const { turns } = session.record, index = turns.indexOf(turn);
     if (running || index < 0) return;
@@ -442,7 +445,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     group.append(...skills().map(({ value, dataset }) => {
       const now = skillOf(turn) === value, made = turn.others?.[value], button = make('button', '', `${now || made ? '' : '+ '}${dataset.name}`);
       button.setAttribute('aria-pressed', String(now));
-      button.title = now ? `Explained by ${dataset.name}` : made ? `Show the ${dataset.name} version` : `Ask ChatGPT for a ${dataset.name} version. This one is kept`;
+      button.title = now ? `Explained by ${dataset.name}` : made ? `Show the ${dataset.name} version` : `Ask ${tutor()} for a ${dataset.name} version. This one is kept`;
       button.dataset[now || made ? 'edits' : 'asks'] = '';
       button.onclick = () => { if (made) change(turn, made); else if (!now) void step(turn.kind, { redo: turn, as: value }); };
       return button;
@@ -491,27 +494,29 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   // ---- Asking
   const skills = () => [...$('studySkill').querySelectorAll('input')];
   const choice = () => ({ model: $('studyModel').value, effort: $('studyEffort').value, skill: skills().find(s => s.checked).value });
-  function used(tokens) {
-    const { today } = assistant.addUsage(tokens);
-    $('studyUsage').textContent = `${tokens ? `Last step: ${tokens.total.toLocaleString()} tokens · ` : ''}Margin today: ${today.toLocaleString()} tokens`;
+  const tutor = (model = $('studyModel').value) => assistant.isClaude(model) ? 'Claude' : 'ChatGPT';
+  function used(tokens, model) {
+    const { today } = assistant.addUsage(tokens, model);
+    $('studyUsage').textContent = `${tokens ? `Last step: ${tokens.total.toLocaleString()} tokens · ` : ''}Margin today with ${tutor(model)}: ${today.toLocaleString()} tokens`;
   }
   /** Reads the whole paper once: what it claims, its symbols, and which ideas each passage needs. */
   async function makeMap() {
     const of = session;
     if (mapping || !of || of.record.map || !assistant.state().signedIn || !of.passages.some(p => p.text)) return;
     const run = mapping = { controller: new AbortController() };
+    const chosen = choice();
     let answer = '', failure = '';
     of.mapFailed = '';
     render();
     try {
-      const tokens = await assistant.study({ kind: 'map', title: doc.title(), ...choice(),
+      const tokens = await assistant.study({ kind: 'map', title: doc.title(), ...chosen,
         passages: of.passages.map((p, number) => ({ number, section: p.section, text: p.text })),
         ...(adapting() ? { known: [...levelsOf(learnt).values()].map(k => k.name).slice(0, 80) } : {}),
         look: of.passages.flatMap((p, i) => p.appendix ? [] : [i]).slice(0, 150),
       }, { signal: run.controller.signal, onText: piece => { answer += piece; }, onNotice() {} });
-      used(tokens);
+      used(tokens, chosen.model);
       of.record.map = readMap(answer, of.passages);
-      if (of.record.map) void keep(of); else failure = 'ChatGPT’s overview of the paper could not be read. Explanations still work, with less context.';
+      if (of.record.map) void keep(of); else failure = `${tutor(chosen.model)}’s overview of the paper could not be read. Explanations still work, with less context.`;
     } catch (error) { if (!run.controller.signal.aborted) failure = `The overview of the paper was not made: ${error.message}`; }
     if (mapping === run) mapping = null;
     of.mapFailed = failure;
@@ -557,7 +562,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     const paint = () => { timer ||= setTimeout(() => { timer = 0; if (running === run) void renderRich(draft, splitAnswer(answer).text || 'Thinking…', { done: false }); }, 120); };
     try {
       const images = [];
-      // Signs in equations and figures are lost in the text, so ChatGPT sees those pages.
+      // Signs in equations and figures are lost in the text, so the tutor sees those pages.
       if (here.visual || ['sentence', 'ask'].includes(kind) && !here.text) {
         for (const page of [...new Set([here.page, ...here.parts.map(p => p.page)])].slice(0, 2)) {
           if (signal.aborted) break;
@@ -576,7 +581,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
       tokens = await assistant.study({ kind, ask, quote, thought, ...more, ...(redo && !compare ? { rejected: redo.text, wish } : {}), title: of.record.name, model, effort, skill, images, questions: doc.questions(here.page), ...reader,
         ...contextFor({ passages: of.passages, turns: before, notes, map, at }) },
       { signal, onText: piece => { answer += piece; paint(); }, onNotice: say });
-      used(tokens);
+      used(tokens, model);
     } catch (error) {
       cut = true;
       if (!signal.aborted) { say(error.message); void assistant.refresh(); }
@@ -590,13 +595,13 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     if (redo) {
       // Half an answer never takes the place of a whole one.
       if (text && !cut) { replace(redo, { text, topics, predict, ...(wish ? { wish } : {}), model, effort, skill }); void keep(of); }
-      else if (!cut) say('ChatGPT sent an empty answer. The explanation is unchanged.');
+      else if (!cut) say(`${tutor(model)} sent an empty answer. The explanation is unchanged.`);
       else if (signal.aborted && session === of) say('Stopped. The explanation is unchanged.');
     } else if (text) {
       of.record.turns.push(done = { id: `${Date.now().toString(36)}${of.record.turns.length}`, passage: here.id, kind, ask, ...(quote ? { quote } : {}), ...(thought ? { thought } : {}), ...more, text, topics, predict, time: Date.now(), model, effort, skill, ...(cut ? { cut } : {}) });
       void keep(of);
       if (session === of) for (const [id, kinds] of [['studyThought', ['read', 'stuck']], ['studyAsk', ['ask']], ['studyGuess', ['predict']]]) if (kinds.includes(kind)) $(id).value = '';
-    } else if (!cut) say('ChatGPT sent an empty answer. Try again.');
+    } else if (!cut) say(`${tutor(model)} sent an empty answer. Try again.`);
     if (session !== of) return;
     render();
     if (text && !cut) { void followReader(of, done); void takeNotes(of); }
@@ -607,6 +612,11 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   $('studyButton').onclick = () => { if (shown) close(); else void open(); };
   $('studyClose').onclick = () => { close(); doc.focus(); };
   $('studyContinue').onclick = () => void assistant.signIn();
+  $('studyFindClaude').onclick = async () => {
+    say('Looking for Claude Code…');
+    await assistant.refresh();
+    say(assistant.state().signedIn ? '' : 'Claude Code was not found, or is not signed in yet.');
+  };
   $('studyStart').onclick = () => {
     session.record.started = true;
     void makeMap();
@@ -677,6 +687,8 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     $('studyButton').hidden = !assistant.state().available;
     if (!shown) return;
     render();
+    // Another company gets the paper only once the reader goes on with it.
+    if (assistant.state().replaced) return say(`${tutor() === 'Claude' ? 'ChatGPT' : 'Claude'} is not available now. If you go on, ${tutor()} explains.`);
     if (session?.record.started && !session.mapFailed) void makeMap();
   });
   return { open, close, release, moved, settled: () => saving, get passage() { return shown && session?.record.started ? passage() : null; } };
