@@ -40,10 +40,15 @@ async function studying({ page, context, claude = null }, run) {
     await page.locator('#fileInput').setInputFiles(PAPER);
     await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
   };
+  const cdp = await context.newCDPSession(page); await cdp.send('Profiler.enable'); await cdp.send('Performance.enable'); await cdp.send('Profiler.start');
   const shot = name => SHOTS && page.screenshot({ path: join(SHOTS, `${name}.png`) });
   try {
     await run({ dataDir, fake, errors, asked, noted, looked, reply, openPaper, shot });
   } finally {
+    const { profile } = await cdp.send('Profiler.stop'), self = {}, byId = new Map(profile.nodes.map(n => [n.id, n]));
+    profile.samples.forEach((id, i) => { const c = byId.get(id).callFrame, k = `${c.functionName}@${c.url.split('/').at(-1)}:${c.lineNumber}`; self[k] = (self[k] || 0) + profile.timeDeltas[i] / 1000; });
+    console.log('PROFILE\n' + Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => 'P ' + Math.round(v) + ' ' + k).join('\n'));
+    const { metrics } = await cdp.send('Performance.getMetrics'); console.log('M', metrics.filter(m => /Duration|Nodes|Count/.test(m.name)).map(m => m.name + '=' + Math.round(m.value * 10) / 10).join(' '));
     server.closeAllConnections();
     await new Promise(r => server.close(r));
     await rm(dataDir, { recursive: true, force: true });

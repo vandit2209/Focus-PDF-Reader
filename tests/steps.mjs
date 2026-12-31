@@ -1,0 +1,1 @@
+export default class { onTestEnd(test, result) { const all = []; const walk = s => { for (const x of s) { all.push([x.duration, x.title.slice(0, 90), x.location?.line]); } }; walk(result.steps); console.log('T', test.title.slice(0, 40), result.status, result.duration, 'steps', all.length); all.sort((a, b) => b[0] - a[0]).slice(0, 14).forEach(x => console.log('S', ...x)); } }

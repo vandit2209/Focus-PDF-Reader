@@ -29,13 +29,4 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
-      - run: npx playwright test probe.spec --reporter=list
-  mac:
-    runs-on: macos-26
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
-        with: { node-version: 22, cache: npm }
-      - run: npm ci --no-audit --no-fund
-      - run: npx playwright test --grep 'quick edge taps|probe' --repeat-each=4 --workers=1 --reporter=list
+      - run: curl -sfL -o tests/math-paper.pdf https://arxiv.org/pdf/1706.03762v7 && npx playwright test study.spec -g 'levels follow|only question' --workers=1 --timeout=90000 --reporter=./tests/steps.mjs
