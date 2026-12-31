@@ -103,6 +103,10 @@ jobs:
       - run: npm ci
       - if: matrix.part == 1
         run: npm test
+      - name: Fetch the paper the tests read, which is not ours to publish
+        run: |
+          curl -sfL --retry 5 --retry-all-errors -o tests/math-paper.pdf https://arxiv.org/pdf/1706.03762v7
+          echo "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697  tests/math-paper.pdf" | shasum -a 256 -c
       - run: npx playwright install chromium
       - run: npx playwright test --shard=${{ matrix.part }}/3 --retries=2 --reporter=line
 
