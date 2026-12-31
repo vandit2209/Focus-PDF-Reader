@@ -21,7 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mac, os: macos-latest }
+          # Not macos-latest: another macOS signs and lays out the app's files differently, and then
+          # an update downloads all of them. tests/packaged-update.mjs checks that updates stay small.
+          - { name: mac, os: macos-26 }
           - { name: windows, os: windows-latest }
           - { name: linux, os: ubuntu-latest }
     runs-on: ${{ matrix.os }}
@@ -49,6 +51,7 @@ jobs:
           cp -R /tmp/margin/Margin.app /Applications/
           node desktop/pieces.mjs /tmp/margin/Margin.app "$(node -p 'require("./package.json").version')" "$(echo release/*.dmg | sed 's/\.dmg$//')"
           hdiutil detach /tmp/margin
+          node tests/packaged-update.mjs release # From the version people have now.
           codesign --verify --deep --strict /Applications/Margin.app
           node tests/packaged.mjs /Applications/Margin.app/Contents/MacOS/Margin "$RUNNER_TEMP/docs"
           node tests/packaged-uninstall.mjs /Applications/Margin.app/Contents/MacOS/Margin "$RUNNER_TEMP/docs"
@@ -81,8 +84,30 @@ jobs:
             release/Margin-*
             release/latest*.yml
 
+  # Every test, in three parts side by side. Without them there is no release.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - if: matrix.part == 1
+        run: npm test
+      - run: npx playwright install chromium
+      - run: npx playwright test --shard=${{ matrix.part }}/3 --retries=2 --reporter=line
+
   release:
-    needs: build
+    needs: [build, test]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

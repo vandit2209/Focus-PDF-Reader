@@ -946,7 +946,7 @@ dialog p {
   .toolbar { gap: 10px; }
 }
 /* One row of tools leaves more room to read: icons alone when the words do not fit. */
-@media (max-width: 1380px) {
+@media (max-width: 1480px) {
   .toolbar .tool-button span { display: none; }
 }
 @media (max-width: 1100px) {

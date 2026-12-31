@@ -1,6 +1,7 @@
 import { renderRich } from './rich-text.js';
 import { drawPage } from './page-image.js';
 import { sizePanel } from './side-panel.js';
+import { stoppable } from './stoppable.js';
 import { findPassages, passageAt } from './passages.js';
 import { addNotes, eventsOf, forget, ideaKey, levelsOf, namesFor, notesDue, notesRequest, overviewOf, readGroups, readSigns, readSpots, readTopics, readerFor, shakyIn, spotsDue, unsorted } from './study-progress.js';
 import { conceptsAt, contextFor, placeOf, readMap, readRecord, saidByReader, showVersion, skillOf, splitAnswer } from './study.js';
@@ -74,6 +75,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   function release() {
     opening++;
     running?.controller.abort();
+    running = null; // The next paper does not wait for it.
     mapping?.controller.abort();
     for (const job of Object.values(jobs)) job.controller.abort();
     close();
@@ -111,7 +113,14 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     $('studyControls').hidden = view !== 'settings';
     $('studyFoot').hidden = view !== 'read' || !started || $('studyChoose').hidden;
   }
+  /** One part that fails is reported and does not take the others, or the buttons, with it. */
+  function safely(draw) {
+    try { draw(); return true; } catch (error) { reportError(error); return false; }
+  }
   function render() {
+    if (!safely(drawPanel)) say('Something went wrong in this panel. Close the PDF and open it again; the conversation is kept.');
+  }
+  function drawPanel() {
     const ready = Boolean(session), { signedIn, looking } = assistant.state(), started = ready && session.record.started, here = passage();
     $('studySignIn').hidden = signedIn || looking;
     $('studyWho').hidden = !signedIn;
@@ -131,9 +140,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     $('studyDone').value = main.filter(p => record.done.includes(p.id)).length;
     $('studySection').value = [...$('studySection').options].map(o => Number(o.value)).filter(i => i <= at).at(-1) ?? 0;
     $('studyExcerpt').textContent = here.text ? `p. ${here.page + 1} · ${here.text.slice(0, 140)}${here.text.length > 140 ? '…' : ''}` : `Page ${here.page + 1}`;
-    renderLevels();
-    renderSpots();
-    renderRecap();
+    for (const part of [renderLevels, renderSpots, renderRecap]) safely(part);
     const signature = `${session.key} ${here.id} ${turns.map(t => `${t.id}/${t.version || 0}`)} ${session.removed?.turn.id ?? ''}`;
     if (signature !== drawn) {
       drawn = signature;
@@ -337,7 +344,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   const BREAK = 3 * 3600e3;
   function renderRecap() {
     const { record, passages, at, recap } = session, last = record.turns.at(-1);
-    $('studyRecap').hidden = !helping() || !recap;
+    $('studyRecap').hidden = !helping() || !recap || !last; // The last question may have been removed.
     if ($('studyRecap').hidden) return;
     const hours = Math.round((Date.now() - last.time) / 3600e3), ago = hours < 36 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
     if (!recap.where) recap.where = `It has been ${ago}. You are at passage ${at + 1} of ${passages.length}${passage().section ? `, in “${passage().section}”` : ''}.`;
@@ -425,6 +432,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     const node = make('div', 'study-note study-removed', 'Question and answer removed. '), undo = make('button', 'tool-button', 'Undo');
     undo.dataset.edits = '';
     undo.onclick = () => {
+      if (!session?.removed) return;
       const { turn, index } = session.removed;
       session.record.turns.splice(index, 0, turn);
       session.removed = null;
@@ -563,7 +571,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
       if (here.visual || ['sentence', 'ask'].includes(kind) && !here.text) {
         for (const page of [...new Set([here.page, ...here.parts.map(p => p.page)])].slice(0, 2)) {
           if (signal.aborted) break;
-          const canvas = await drawPage(doc.pdf(), page + 1, 1500);
+          const canvas = await stoppable(drawPage(doc.pdf(), page + 1, 1500), signal);
           images.push({ number: page + 1, image: canvas.toDataURL('image/jpeg', .8) });
           canvas.width = canvas.height = 0;
         }
@@ -584,9 +592,11 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
       if (!signal.aborted) { say(error.message); void assistant.refresh(); }
     }
     clearTimeout(timer);
-    draft.richTurn = (draft.richTurn || 0) + 1; // Drops a late repaint.
-    draft.textContent = '';
-    running = null;
+    if (running === run) {
+      draft.richTurn = (draft.richTurn || 0) + 1; // Drops a late repaint.
+      draft.textContent = '';
+      running = null;
+    }
     // With the Original skill, and after a second try, an answered question is not followed by another.
     const parts = splitAnswer(answer), { text, topics } = parts, predict = kind === 'predict' && (more.again || skill === 'original') ? null : parts.predict;
     if (redo) {

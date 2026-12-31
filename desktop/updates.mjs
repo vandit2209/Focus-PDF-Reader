@@ -1,8 +1,10 @@
 /** New versions, from the project's GitHub releases.
  *  - Windows and the Linux AppImage replace themselves (electron-updater).
  *  - On a Mac Margin downloads the new version, checks it against the fingerprint published
- *    with it, and takes its place (replace.mjs). Usually only the pieces that changed are
- *    downloaded (pieces.mjs); the whole disk image is the fallback.
+ *    with it, and takes its place (replace.mjs). Only the pieces that changed are downloaded
+ *    (pieces.mjs). The whole disk image is 35 times as much, so it is fetched only when the
+ *    reader asks for it, knowing its size. When macOS does not let Margin replace itself, the
+ *    new app made from the pieces is handed to the reader; nothing is downloaded again.
  *  - The Debian package, and a Mac app that may not be replaced, are downloaded and checked
  *    the same way, and the reader installs them.
  *  GitHub's API answers only 60 questions an hour for everyone behind one internet address,
@@ -41,10 +43,11 @@ export function pickInstaller(assets, ending) {
 
 /** @param ending of the installer to download by hand, or null when `updater` does it all
  *  @param updater electron-updater's autoUpdater, or null
- *  @param replacer from replace.mjs, or null */
-export function createUpdates({ current, folder, auto, keepAuto, tell, ending = null, updater = null, replacer = null, fetch = globalThis.fetch }) {
-  const state = { current, latest: null, phase: "idle", progress: 0, size: 0, auto, own: Boolean(updater || replacer), message: "" };
-  let named = null, installer = null, small = null, file = null, working = null;
+ *  @param replacer from replace.mjs, or null
+ *  @param note keeps a line on what went wrong, to find the cause later */
+export function createUpdates({ current, folder, auto, keepAuto, tell, ending = null, updater = null, replacer = null, fetch = globalThis.fetch, note = () => {} }) {
+  const state = { current, latest: null, phase: "idle", progress: 0, size: 0, whole: 0, auto, own: Boolean(updater || replacer), message: "" };
+  let named = null, installer = null, small = null, file = null, working = null, wholeAgreed = false;
   const set = changes => { Object.assign(state, changes); tell({ ...state }); };
   /** True when the release has no installer Margin can check, so its page is shown instead. */
   const byHand = () => Boolean(state.latest && !updater && !installer);
@@ -97,7 +100,9 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
       if (replacer?.assemble) small = [".index", ".pieces"].map(kind => pickInstaller(assets, ending.replace(".dmg", kind)));
     }
     named = tag;
-    set({ phase: "available", latest: version });
+    wholeAgreed = false;
+    // Set when only the whole download is left: its size is said before the reader chooses it.
+    set({ phase: "available", latest: version, whole: installer && !small?.every(Boolean) ? installer.size : 0 });
   }
   /** What the new version says of itself: the notes it carries (dist/whats-new.md). */
   async function notes() {
@@ -117,10 +122,18 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
         else failed(error.status ? `GitHub is not answering Margin right now (${error.status}). Try again in an hour.` : "Could not reach GitHub. Check your connection and try again.");
         return;
       }
-      if (state.phase === "available" && state.own && state.auto && !byHand()) await fetchUpdate(quiet);
+      if (state.phase === "available" && state.own && state.auto && !byHand() && !(replacer?.assemble && state.whole)) await fetchUpdate(quiet);
     });
   };
+  /** Tried twice, since a connection may drop. @returns the reason it failed, or "" */
+  async function tryPieces() {
+    let reason = "";
+    for (let i = 0; i < 2; i++) try { await fetchPieces(); return ""; }
+    catch (error) { note(`Small update to ${state.latest}: ${reason = error.message}`); set({ progress: 0 }); }
+    return reason || "unknown";
+  }
   async function fetchUpdate(quiet) {
+    if (state.whole) wholeAgreed = true; // The button that led here said how much it is.
     set({ phase: "downloading", progress: 0, size: 0, message: "" });
     try {
       if (updater) {
@@ -129,18 +142,23 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
         await updater.downloadUpdate();
       } else {
         file = null;
-        if (state.own && small?.every(Boolean) && await fetchPieces().then(() => true, error => { console.error(`Small update: ${error.message}`); return false; })) return set({ phase: "ready" });
+        if (state.own && small?.every(Boolean) && !wholeAgreed) {
+          if (!await tryPieces()) return set({ phase: "ready" });
+          return set({ phase: "available", progress: 0, size: 0, whole: installer?.size ?? 0 });
+        }
         set({ progress: 0, size: installer?.size ?? 0 });
         const path = await fetchInstaller();
         if (state.own) try { await replacer.prepare(path, state.latest); }
         catch (error) {
           if (error.unsafe) { await rm(path, { force: true }); throw error; }
+          note(`Unpacking ${state.latest}: ${error.message}`);
           state.own = false; // It could not be unpacked here; the reader can still install it.
         }
         file = path;
       }
       set({ phase: "ready" });
     } catch (error) {
+      note(`Update to ${state.latest}: ${error.message}`);
       if (quiet) set({ phase: "available" });
       else failed(error.unsafe ? "The download did not match the version on GitHub, so it was deleted." : "The download did not finish. Try again later.");
     }
@@ -191,8 +209,13 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
     get file() { return file; },
     download: () => state.phase === "available" || state.phase === "error" && state.latest ? alone(() => fetchUpdate(false)) : Promise.resolve(),
     get byHand() { return byHand(); },
-    /** The app could not be replaced after all; the reader installs the downloaded file. */
-    handOver: () => set({ own: false, ...file ? {} : { phase: "available" } }), // A small update has no file; the whole one is next.
+    /** The app could not be replaced after all: the reader puts the new one in its place. It is
+     *  here already, as a disk image or made from pieces, so nothing is downloaded again. */
+    async handOver(reason = "") {
+      note(`Replacing ${current} with ${state.latest}: ${reason}`);
+      file ||= await replacer.present(state.latest).catch(error => { note(`Handing over ${state.latest}: ${error.message}`); return null; });
+      set({ own: false, ...file ? {} : { phase: "available", whole: installer?.size ?? 0 } });
+    },
     async setAuto(on) { set({ auto: on }); await keepAuto(on); },
     /** Installers of versions already installed are not kept. */
     tidy: () => files.rm(folder, { recursive: true, force: true }),
