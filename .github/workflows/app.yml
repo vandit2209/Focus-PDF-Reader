@@ -51,8 +51,8 @@ jobs:
 
       - name: Build (Mac)
         if: matrix.name == 'mac'
-        run: scripts/build-mac.sh
-      - name: Install and try (Mac)
+        run: scripts/build-mac.sh app
+      - name: Pack, install and try (Mac)
         if: matrix.name == 'mac'
         run: tests/packaged-mac.sh "$RUNNER_TEMP/docs"
       - name: Build (Windows)

@@ -9,7 +9,7 @@ const drawing = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ig
 export default defineConfig({
   testDir: "./tests",
   testMatch: "**/*.spec.mjs",
-  // The app itself, and how smoothly pages turn, are tested on a Mac; see .github/workflows/app.yml.
+  // The app itself is tested on a Mac; see .github/workflows/app.yml.
   grepInvert: linux ? onMac : undefined,
   // Each test has its own page, folder and server, so several run side by side.
   fullyParallel: true,

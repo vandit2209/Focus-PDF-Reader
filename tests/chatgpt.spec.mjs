@@ -52,6 +52,7 @@ test('sign in, ask about a sentence, stop, and sign out', async ({ page, context
     const popup = context.waitForEvent('page');
     await page.getByRole('button', { name: 'Continue with ChatGPT' }).click();
     await expect((await popup).locator('body')).toContainText('You are signed in');
+    await (await popup).close(); // Behind an open tab, Chrome may draw this page once a second.
     await expect(page.locator('#aiWelcome')).toBeVisible();
     await page.getByRole('button', { name: 'Got it' }).click();
     await expect(page.locator('#aiSignOut')).toBeVisible();

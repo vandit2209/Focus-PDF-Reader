@@ -1,16 +1,21 @@
 #!/bin/bash
-# Installs the disk image in release/ as a person would, tries it and removes it, while the
-# published version is updated to the new one from its pieces: tests/packaged-mac.sh <scratch folder>
+# Packs the app that `scripts/build-mac.sh app` made. Meanwhile installs that app, tries it and
+# removes it: tests/packaged-mac.sh <scratch folder>. Then checks that the disk image holds
+# exactly the app that was tried, and that the published version can be updated to it in pieces.
 set -euo pipefail
-hdiutil attach -nobrowse -readonly -mountpoint /tmp/margin release/Margin-*-mac.dmg
-cp -R /tmp/margin/Margin.app /Applications/
-hdiutil detach /tmp/margin
-node tests/packaged-update.mjs release > "$1-update.txt" 2>&1 & update=$!
-# The pieces were made from this very app.
-diff -r --no-dereference release/mac-universal/Margin.app /Applications/Margin.app
-codesign --verify --deep --strict /Applications/Margin.app
-program=/Applications/Margin.app/Contents/MacOS/Margin
-node tests/packaged.mjs "$program" "$1"
-node tests/packaged-uninstall.mjs "$program" "$1"
-wait $update || { cat "$1-update.txt"; exit 1; }
-cat "$1-update.txt"
+app="$PWD/release/mac-universal/Margin.app"; installed=/Applications/Margin.app; volume=/tmp/margin
+[ ! -e "$installed" ] || { echo "Margin is installed here, and this would remove it."; exit 1; }
+scripts/build-mac.sh pack & pack=$!
+cp -R "$app" /Applications/
+node tests/packaged.mjs "$installed/Contents/MacOS/Margin" "$1"
+node tests/packaged-uninstall.mjs "$installed/Contents/MacOS/Margin" "$1"
+wait $pack
+
+node tests/packaged-update.mjs release & update=$!
+hdiutil attach -nobrowse -readonly -mountpoint "$volume" release/Margin-*-mac.dmg # Checks its checksums too.
+diff -r --no-dereference "$app" "$volume/Margin.app"
+codesign --verify --deep --strict "$volume/Margin.app"
+[ "$(readlink "$volume/Applications")" = /Applications ]
+echo "the disk image holds the app that was tried"
+hdiutil detach "$volume"
+wait $update

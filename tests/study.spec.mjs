@@ -55,7 +55,7 @@ test('study a paper: try, explain, go deeper, predict, move on, and come back la
   await page.locator('#studyButton').click();
   await expect(page.locator('#studyStart')).toBeDisabled(); // Not signed in.
   await page.locator('#studyContinue').click();
-  await page.locator('#aiAccounts button').first().click();
+  await approve({ page, context });
   await page.getByRole('button', { name: 'Got it' }).click();
   await page.locator('#closeSettings').click();
   await expect(page.locator('#studyModel option')).toHaveText(['Big model', 'Small model']);
@@ -235,12 +235,21 @@ test('study a paper: try, explain, go deeper, predict, move on, and come back la
   await shot('4-phone');
   expect(errors).toEqual([]);
 }));
+/** Signs in and closes the tab that was for it, as a person would. Behind an open tab, Chrome may
+ *  draw Margin only once a second, and every click takes two. */
+async function approve({ page, context }) {
+  const opened = context.waitForEvent('page');
+  await page.locator('#aiAccounts button').first().click();
+  const tab = await opened;
+  await expect(tab.locator('body')).toContainText('You are signed in');
+  await tab.close();
+}
 const signIn = async ({ page, context, fake, openPaper }) => {
   await context.route('https://auth.openai.com/**', route => route.fulfill({ status: 302, headers: { location: fake.approve(route.request().url()) } }));
   await openPaper();
   await page.locator('#studyButton').click();
   await page.locator('#studyContinue').click();
-  await page.locator('#aiAccounts button').first().click();
+  await approve({ page, context });
   await page.getByRole('button', { name: 'Got it' }).click();
   await page.locator('#closeSettings').click();
   await page.locator('#studyStart').click();
@@ -547,9 +556,9 @@ test.describe('with Claude', () => {
     await openPaper();
     await page.keyboard.press('q'); await page.keyboard.press('q');
     await page.locator('#aiAccountsOpen').click();
-    await page.locator('#aiAccounts button').first().click();
+    await approve({ page, context });
     await page.getByRole('button', { name: 'Got it' }).click();
-  await page.locator('#closeSettings').click();
+    await page.locator('#closeSettings').click();
     // The question panel has the same menu, and everything around it follows the choice.
     await expect(page.locator('#aiModel option')).toHaveText(['Big model', 'Small model', 'Claude Sonnet 7', 'Claude Sonnet 5.6', 'Claude Sonnet 5.5', 'Claude Sonnet 5', 'Claude Opus 7.1', 'Claude Opus 5.6', 'Claude Opus 5', 'Claude Haiku 6.5', 'Claude Haiku 5.5', 'Claude Haiku 4.5']);
     await expect(page.locator('#aiAsk')).toHaveText('Ask AI');
