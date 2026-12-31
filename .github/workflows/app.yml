@@ -179,7 +179,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - run: gh release view "$RELEASE" >/dev/null 2>&1 || gh release create "$RELEASE" --draft --title "NOT CHECKED $RELEASE" --notes "Do not publish: the checks have not finished, or one failed."
+      - run: |
+          gh release view "$RELEASE" >/dev/null 2>&1 || gh release create "$RELEASE" --draft --title "NOT CHECKED $RELEASE" --notes "Do not publish: the checks have not finished, or one failed."
 
   release:
     needs: [build, test, test-app, upload, draft]
