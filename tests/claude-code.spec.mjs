@@ -86,16 +86,27 @@ test('an answer can be stopped, and trouble is explained', ({ page }) => asking(
   }
   await expect(page.locator('#askAnswer')).toHaveValue('It is **so**,');
 }));
-test('without Claude Code the panel says what is missing, and finds it once it is there', ({ page }) => asking({ page }, { installed: false }, async ({ install }) => {
+test('Settings says what Claude needs, finds it once it is there, and can switch it off', ({ page }) => asking({ page }, { installed: false }, async ({ install }) => {
   await expect(page.locator('#aiAskBox')).toBeHidden();
-  await page.locator('#claudePanel summary').click();
+  await expect(page.locator('#claudePanel')).toBeVisible();
+  await page.locator('#aiConnectOpen').click();
   await expect(page.locator('#claudeSetupText')).toContainText('install Claude Code');
+  await expect(page.locator('#claudeUseRow')).toBeHidden();
   install();
   await page.locator('#claudeAgain').click();
+  await expect(page.locator('#claudeSetupText')).toHaveText('Signed in through Claude Code on this computer, with your Pro plan.');
+  await page.locator('#claudeUse').uncheck();
+  await expect(page.locator('#claudeSetupText')).toContainText('Off.');
+  await page.locator('#closeSettings').click();
+  await expect(page.locator('#aiAskBox')).toBeHidden();
+  await page.locator('#aiConnectOpen').click();
+  await page.locator('#claudeUse').check();
+  await expect(page.locator('#claudeSetupText')).toContainText('Signed in');
+  await page.locator('#closeSettings').click();
   await expect(page.locator('#aiAskBox')).toBeVisible();
 }));
 test('a signed-out Claude Code is not asked', ({ page }) => asking({ page }, { state: 'signed-out' }, async () => {
-  await page.locator('#claudePanel summary').click();
+  await page.locator('#aiConnectOpen').click();
   await expect(page.locator('#claudeSetupText')).toContainText('not signed in');
   await expect(page.locator('#aiAskBox')).toBeHidden();
 }));

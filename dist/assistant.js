@@ -4,13 +4,14 @@ import { placePictures, renderRich } from './rich-text.js';
 
 /** Asking ChatGPT or Claude in the question panel. The ChatGPT sign-in and tokens live in the local server
  * (scripts/chatgpt.mjs); without it, as on the website, this stays hidden. */
-export function createAssistant({ ready, claudeReady = Promise.resolve(null), context, toast, document: currentPdf, download }) {
+export function createAssistant({ ready, claudeReady = Promise.resolve(null), context, toast, document: currentPdf, download, settings }) {
   const $ = id => document.getElementById(id);
   let service = null, status = null, panel = null, running = null, poll = 0, modelsFor = null, models = [];
   const lastTokens = {};
   const remember = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const say = text => { $('aiMessage').textContent = text; };
+  const tell = text => { $('accountMessage').textContent = text; }; // In Settings, where the accounts are.
 
   // ---- What Margin itself has used today; the plan's own limits are only on OpenAI's page.
   const today = () => new Date().toLocaleDateString('en-CA');
@@ -49,7 +50,7 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
   const settled = (all, last) => all.length > 0 && (!looking || all.some(m => m.id === last));
   function studyState() {
     const all = everyone(), last = recall('margin:study-model') ?? recall('margin:chatgpt-model'), signedIn = settled(all, last);
-    return { available: Boolean(service) || claudeModels.length > 0, chatgpt: Boolean(service), signedIn, looking: !signedIn && looking > 0, pending: Boolean(status?.pending),
+    return { available: Boolean(service) || claudeModels.length > 0, signedIn, looking: !signedIn && looking > 0,
       /** The service used so far is gone, and only the other one is left. */
       replaced: Boolean(signedIn && last && !all.some(m => isClaude(m.id) === isClaude(last))) };
   }
@@ -57,9 +58,9 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
   const chosen = () => isClaude($('aiModel').value) ? 'claude' : 'chatgpt';
   function showAsk() {
     const all = everyone(), who = chosen();
-    $('aiPanel').hidden = !service && !all.length;
     $('aiAskBox').hidden = !running && !settled(all, recall('margin:chatgpt-model'));
-    $('aiSignedIn').hidden = who === 'claude' || !status?.signedIn || !status.planEnabled || status.pending;
+    $('aiConnect').hidden = running || looking > 0 || all.length > 0 || !service && !claudeService;
+    $('aiPanel').hidden = $('aiAskBox').hidden && $('aiConnect').hidden;
     for (const node of $('aiPanel').querySelectorAll('[data-who]')) node.hidden = node.dataset.who !== who;
     $('aiImagesLabel').title = who === 'claude' ? 'Sends a picture of the marked page, and of pages without text, so Claude can see figures and equations. A picture uses about as much of your plan as two to three pages of text'
       : 'Sends a picture of each included page, so ChatGPT can see figures, equations and scans. Uses more of your plan';
@@ -72,6 +73,7 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     const usable = status.signedIn && status.planEnabled;
     $('aiPending').hidden = !status.pending;
     $('aiSignedOut').hidden = status.pending || usable;
+    $('aiSignedIn').hidden = status.pending || !usable;
     const saved = status.accounts;
     const warnings = {
       session: 'Secure storage is unavailable. This sign-in lasts until you quit Margin or stop the local server.',
@@ -104,14 +106,14 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     const before = status;
     status = await service.status();
     render();
-    if (status.error) say(status.error);
-    else if (status.signedIn && !status.planEnabled) say('Margin was not allowed to use your ChatGPT plan. Continue again to allow it.');
+    if (status.error) tell(status.error);
+    else if (status.signedIn && !status.planEnabled) tell('Margin was not allowed to use your ChatGPT plan. Continue again to allow it.');
     clearTimeout(poll);
-    if (status.pending) poll = setTimeout(() => refresh().catch(error => say(error.message)), 1200);
+    if (status.pending) poll = setTimeout(() => refresh().catch(error => tell(error.message)), 1200);
     if (!status.signedIn || !status.planEnabled) { modelsFor = null; return; }
     if (before?.pending && !status.pending && !status.error) {
-      say('');
-      if (!recall('margin:chatgpt-welcome')) { remember('margin:chatgpt-welcome', '1'); if (!document.querySelector('dialog[open]')) $('aiWelcome').showModal(); }
+      tell('');
+      if (!recall('margin:chatgpt-welcome')) { remember('margin:chatgpt-welcome', '1'); if (!document.querySelector('dialog[open]:not(#settingsDialog)')) $('aiWelcome').showModal(); }
     }
     if (modelsFor !== status.active) await loadModels();
   }
@@ -154,11 +156,11 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     if (account !== status.active) return;
     models = found;
     modelsFor = account;
-    if (!models.length) say('No ChatGPT models are available to this account.');
+    if (!models.length) tell('No ChatGPT models are available to this account.');
     changed();
   }
   async function signIn(account) {
-    say('');
+    tell('');
     // Opened during the click, before waiting, or the browser would block it. The app needs
     // no tab of its own: it hands the address to the reader's usual browser.
     const tab = app ? null : window.open('about:blank', '_blank');
@@ -167,9 +169,9 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
       const { url } = await service.login(account);
       if (app) window.open(url, '_blank');
       else if (tab) tab.location.replace(url);
-      else { await service.cancel(); say('The browser blocked the sign-in tab. Allow pop-ups for Margin and try again.'); }
+      else { await service.cancel(); tell('The browser blocked the sign-in tab. Allow pop-ups for Margin and try again.'); }
       await refresh();
-    } catch (error) { tab?.close(); say(error.message); }
+    } catch (error) { tab?.close(); tell(error.message); }
   }
   /** Adds a picture of each page, so ChatGPT sees figures, equations and scans too. */
   async function addImages(pages, signal) {
@@ -375,16 +377,24 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
   $('aiAsk').onclick = () => void askNow();
   // ---- Claude, through the Claude Code on this computer
   async function findClaude() {
-    const found = await claudeService.status(), usable = found.installed && found.signedIn;
+    const off = recall('margin:claude-off') === '1', found = off ? null : await claudeService.status(), usable = Boolean(found?.installed && found.signedIn);
     claude.hidden = usable; // Copying by hand is only for when Claude cannot be asked here.
-    $('claudeSetup').hidden = usable;
-    $('claudeSetupText').innerHTML = found.installed ? 'Claude Code is on this computer but not signed in. Open it, sign in, then you can ask Claude right here.'
-      : 'To ask Claude right here with your own plan, install <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer">Claude Code</a> and sign in to it once.';
+    $('claudeUse').checked = !off;
+    $('claudeUseRow').hidden = !usable && !off;
+    $('claudeSignOut').hidden = !usable;
+    $('claudeAgain').hidden = usable || off;
+    $('claudeSetupText').innerHTML = off ? 'Off. Margin does not ask Claude or list its models.'
+      : usable ? `Signed in through Claude Code on this computer${/^[a-z]+$/.test(found.plan) ? `, with your ${found.plan[0].toUpperCase()}${found.plan.slice(1)} plan` : ''}.`
+      : found.installed ? 'Claude Code is on this computer but not signed in. Run <code>claude auth login</code> in a terminal, then check again.'
+      : 'To ask Claude in Margin with your own plan, install <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer">Claude Code</a>, sign in to it once, then check again.';
     claudeModels = usable ? found.models : [];
     changed();
   }
-  $('claudeAgain').onclick = () => findClaude().catch(error => { $('claudeSetupText').textContent = error.message; });
-  void claudeReady.then(service => { claudeService = service; if (service) return findClaude(); }).catch(() => {}).finally(found);
+  const lookForClaude = () => findClaude().catch(error => { $('claudeSetupText').textContent = error.message; });
+  $('claudeAgain').onclick = async () => { $('claudeSetupText').textContent = 'Looking for Claude Code…'; await lookForClaude(); };
+  $('claudeUse').onchange = e => { remember('margin:claude-off', e.target.checked ? '0' : '1'); void lookForClaude(); };
+  for (const id of ['aiConnectOpen', 'aiAccountsOpen']) $(id).onclick = () => settings.open('accounts');
+  void claudeReady.then(service => { claudeService = service; if (service) { settings.offer('accounts', true); return findClaude(); } }).catch(() => {}).finally(found);
   const pages = recall('margin:chatgpt-scope') || (recall('margin:chatgpt-page-only') === '1' ? 'selection' : 'near'); // The older setting.
   if (['selection', 'near', 'wide'].includes(pages)) $('aiScope').value = pages;
   $('aiScope').onchange = e => remember('margin:chatgpt-scope', e.target.value);
@@ -398,24 +408,25 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     const width = 520, height = Math.min(760, screen.availHeight);
     window.open(e.currentTarget.href, '_blank', `popup,noopener,noreferrer,width=${width},height=${height},left=${Math.max(0, screenX + outerWidth - width)},top=${screenY + 60}`);
   };
-  $('aiCancel').onclick = () => service.cancel().then(refresh).catch(error => say(error.message));
+  $('aiCancel').onclick = () => service.cancel().then(refresh).catch(error => tell(error.message));
   $('aiSwitch').onclick = () => signIn();
   async function endSession(action) {
     try {
       stop();
       const { revoked } = await action();
-      say('');
+      tell('');
       await refresh();
       if (!revoked) toast('Signed out here, but OpenAI did not confirm it. You can disconnect Margin in ChatGPT settings.');
-    } catch (error) { say(error.message); }
+    } catch (error) { tell(error.message); }
   }
   $('aiSignOut').onclick = () => endSession(service.logout);
   $('aiLogoutAll').onclick = () => endSession(service.logoutAll);
   void ready.then(async given => {
     if (!(service = given)) return;
+    settings.offer('accounts', true);
     await refresh();
-  }).catch(error => say(error.message)).finally(found);
-  return { stop, questionChanged, attach(target) { panel = target; }, choices, signIn: () => signIn(), refresh: () => Promise.allSettled([service && refresh(), claudeService && findClaude()]),
+  }).catch(error => tell(error.message)).finally(found);
+  return { stop, questionChanged, attach(target) { panel = target; }, choices, openAccounts: () => settings.open('accounts'), refresh: () => Promise.allSettled([service && refresh(), claudeService && findClaude()]),
     onChange(watcher) { watchers.push(watcher); watcher(); },
     state: studyState, isClaude,
     study: (request, handlers) => send('study', request, handlers),

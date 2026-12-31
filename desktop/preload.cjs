@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld("marginApp", {
     return path ? ipcRenderer.invoke("margin:offer", path) : Promise.resolve();
   },
   update: action => ipcRenderer.invoke("margin:update", String(action)),
+  /** What is new in the version that can be installed, as Markdown; "" when there is none. */
+  notes: () => ipcRenderer.invoke("margin:notes"),
   uninstall: () => ipcRenderer.invoke("margin:uninstall"),
   /** The marks of the open PDF are safe: "kept" beside it, then "done" once in the file. */
   left: stage => ipcRenderer.invoke("margin:left", String(stage)),

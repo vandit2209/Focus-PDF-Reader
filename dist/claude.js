@@ -1,9 +1,9 @@
-/** The page's side of the connection to the Claude app (scripts/claude.mjs): the switch, and
+/** The page's side of the connection to the Claude app or Claude Code (scripts/claude.mjs): the switch, and
  * what Claude may ask of the open PDF. Without a local server or the app there is none. */
 const LONGEST = 60000;
 const clip = (text, most) => text.length > most ? `${text.slice(0, most)}\n[Cut here: ask for fewer pages.]` : text;
 
-export function createClaude({ ready, doc, toast, download }) {
+export function createClaude({ ready, doc, toast, download, settings }) {
   const $ = id => document.getElementById(id), me = crypto.randomUUID();
   const others = 'BroadcastChannel' in window ? new BroadcastChannel('margin:claude') : null;
   let api = null, on = false, at = 0, waiting = null;
@@ -103,11 +103,17 @@ export function createClaude({ ready, doc, toast, download }) {
     $('claudeState').textContent = !on ? 'Off. Claude cannot see anything in Margin.'
       : seen ? `On. Claude last asked at ${new Date(seen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : 'On. Waiting for Claude.';
   }
-  function dialog() {
-    for (const other of document.querySelectorAll('dialog[open]')) other.close();
-    void refresh();
-    $('claudeDialog').showModal();
+  async function showCommand() {
+    try {
+      $('claudeCommand').textContent = (await api.command()).command;
+      $('claudeCommandCopy').disabled = false;
+    } catch { $('claudeCommand').textContent = 'The command could not be made. Close Settings and try again.'; }
   }
+  $('claudeCommandCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText($('claudeCommand').textContent); toast('Copied. Paste it into a terminal.'); }
+    catch { getSelection().selectAllChildren($('claudeCommand')); toast('Copy the selected command yourself.'); }
+  };
+  settings.onShow('claude', () => { void refresh(); void showCommand(); });
   $('claudeOn').onchange = async event => {
     try { on = (await api.switch(event.target.checked)).on; }
     catch { toast('The connection could not be changed. Try again.'); }
@@ -115,8 +121,7 @@ export function createClaude({ ready, doc, toast, download }) {
     at = Date.now();
     void listen();
   };
-  $('claudeFromHelp').onclick = $('claudeConnect').onclick = dialog;
-  $('closeClaude').onclick = () => $('claudeDialog').close();
+  $('claudeConnect').onclick = () => settings.open('claude');
   $('claudeFile').onclick = async () => {
     try {
       const response = await fetch('./margin.mcpb', { cache: 'no-store' });
@@ -130,7 +135,8 @@ export function createClaude({ ready, doc, toast, download }) {
   others?.addEventListener('message', () => { if (api) setTimeout(() => void listen(), 500); }); // The one in front was closed.
   void ready.then(library => {
     api = library?.claude ?? null;
-    for (const id of ['claudeFromHelp', 'claudeConnect']) $(id).hidden = !api;
+    $('claudeConnect').hidden = !api;
+    settings.offer('claude', Boolean(api));
     if (api) front();
   });
   return {

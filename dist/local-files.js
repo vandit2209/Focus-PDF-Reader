@@ -86,6 +86,7 @@ export async function connectLibrary() {
     /** The connection to the Claude app (claude.js); null when the server has no support. */
     claude: session.claude ? {
       status: () => json('claude/status'),
+      command: () => post('claude/command'),
       switch: on => post('claude/switch', { on }),
       next: (request, signal) => json('claude/next', { method: 'POST', body: JSON.stringify(request), signal }),
       answer: value => post('claude/answer', value),

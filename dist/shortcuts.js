@@ -50,7 +50,8 @@ export const GROUPS = [
     ['zoomOut', 'Zoom out', []],
     ['zoomFit', 'Back to fit', []],
     ['layout', 'Switch one side / both sides', []],
-    ['help', 'This guide', ['?']],
+    ['settings', 'Settings', []],
+    ['help', 'Shortcuts (this list)', ['?']],
   ]],
 ];
 const ACTIONS = new Map(GROUPS.flatMap(([, actions]) => actions.map(([id, name, keys]) => [id, { name, keys }])));

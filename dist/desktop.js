@@ -3,11 +3,13 @@
  * In a browser there is no app, and this does nothing. */
 export const app = window.marginApp ?? null;
 
-export function createDesktop({ open, leave, command, toast, folder }) {
+export function createDesktop({ open, leave, command, toast, folder, settings, news }) {
   const $ = id => document.getElementById(id);
   if (!app) return { report() {} };
   document.documentElement.classList.add('in-app');
-  for (const id of ['appButton', 'appFromHelp']) $(id).hidden = false;
+  settings.offer('uninstall', true);
+  $('updateControls').hidden = false;
+  settings.onShow('uninstall', () => { $('appFolder').textContent = folder() || 'its own folder'; });
   let state = null, dismissed = null, asked = false;
 
   const name = () => `Margin ${state.latest}`;
@@ -25,37 +27,29 @@ export function createDesktop({ open, leave, command, toast, folder }) {
   }
   function render() {
     const [text, label, action] = describe();
-    $('appVersion').textContent = `Version ${state.current}`;
+    news.found(state.latest);
     $('updateStatus').textContent = text;
     $('updateButton').textContent = label;
     $('updateButton').disabled = !action;
     $('updateButton').onclick = () => { asked = true; act(action); };
     $('updateAuto').checked = state.auto;
-    // A quiet notice for news; checking and failures show only in the dialog.
-    const news = ['available', 'downloading', 'ready'].includes(state.phase) && dismissed !== `${state.latest} ${state.phase}`
+    // A quiet notice for news; checking and failures show only in Settings.
+    const announced = ['available', 'downloading', 'ready'].includes(state.phase) && dismissed !== `${state.latest} ${state.phase}`
       && !(state.phase === 'downloading' && !asked);
-    $('updateNotice').hidden = !news;
+    $('updateNotice').hidden = !announced;
     $('updateNoticeText').textContent = text;
     $('updateNoticeButton').hidden = !action;
     $('updateNoticeButton').textContent = label;
     $('updateNoticeButton').onclick = () => { asked = true; act(action); };
   }
   const act = action => app.update(action).catch(() => toast('Margin could not do that. Try again.'));
-  function show() {
-    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
-    $('appFolder').textContent = folder() || 'its own folder';
-    $('appDialog').showModal();
-  }
-  $('appButton').onclick = $('appFromHelp').onclick = show;
-  $('closeApp').onclick = () => $('appDialog').close();
-  $('updateNotes').onclick = () => act('notes');
   $('updateAuto').onchange = event => act(event.target.checked ? 'auto:on' : 'auto:off');
   $('updateLater').onclick = () => { dismissed = `${state.latest} ${state.phase}`; render(); };
   $('uninstallButton').onclick = () => app.uninstall().catch(() => toast('Margin could not be uninstalled. Nothing was removed.'));
 
   app.onUpdate(next => { state = next; render(); });
   app.onOpen(id => open(id));
-  app.onCommand(name => { if (name === 'about') show(); else command(name); });
+  app.onCommand(name => { if (name === 'about') settings.open('updates'); else command(name); });
   app.onLeave(async () => {
     try { await leave(() => app.left('kept')); }
     finally { void app.left('done'); }

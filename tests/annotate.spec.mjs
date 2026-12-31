@@ -132,6 +132,7 @@ test('saving in place writes through the file handle, and takes in outside chang
   const firstPage = await page.locator('.current-page').elementHandle();
   await page.locator('#openButton').click();
   await page.waitForFunction(node => !node.isConnected, firstPage);
+  await expect(page.locator('.current-page[data-loaded=true] .mark.focus').first()).toBeVisible(); // Before that, keys do nothing.
   await expect(page.locator('#fileInfo')).toHaveText('3 pages · saves to this file');
   await expect(page.locator('#annotationCount')).toHaveText('1 mark');
   await expect(page.locator('#unsavedDot')).toBeHidden();

@@ -44,7 +44,7 @@ export function pickInstaller(assets, ending) {
  *  @param replacer from replace.mjs, or null */
 export function createUpdates({ current, folder, auto, keepAuto, tell, ending = null, updater = null, replacer = null, fetch = globalThis.fetch }) {
   const state = { current, latest: null, phase: "idle", progress: 0, size: 0, auto, own: Boolean(updater || replacer), message: "" };
-  let installer = null, small = null, file = null, working = null;
+  let named = null, installer = null, small = null, file = null, working = null;
   const set = changes => { Object.assign(state, changes); tell({ ...state }); };
   /** True when the release has no installer Margin can check, so its page is shown instead. */
   const byHand = () => Boolean(state.latest && !updater && !installer);
@@ -96,7 +96,15 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
       installer = pickInstaller(assets, ending);
       if (replacer?.assemble) small = [".index", ".pieces"].map(kind => pickInstaller(assets, ending.replace(".dmg", kind)));
     }
+    named = tag;
     set({ phase: "available", latest: version });
+  }
+  /** What the new version says of itself: the notes it carries (dist/whats-new.md). */
+  async function notes() {
+    if (!state.latest || !named) return "";
+    const response = await ask(`https://raw.githubusercontent.com/${REPOSITORY}/${named}/dist/whats-new.md`);
+    if (!response.ok) throw refused(response);
+    return (await response.text()).slice(0, 50e3);
   }
   /** One thing at a time; a second request waits for the first. */
   const alone = work => working ||= work().finally(() => { working = null; });
@@ -179,7 +187,7 @@ export function createUpdates({ current, folder, auto, keepAuto, tell, ending = 
     } catch (error) { await rm(partial, { force: true }); throw error; }
   }
   return {
-    state, check,
+    state, check, notes,
     get file() { return file; },
     download: () => state.phase === "available" || state.phase === "error" && state.latest ? alone(() => fetchUpdate(false)) : Promise.resolve(),
     get byHand() { return byHand(); },

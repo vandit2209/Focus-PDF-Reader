@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 export function startExtension(dataDir, program = 'extension/server/index.mjs') {
-  const child = spawn(process.execPath, [program], { env: { ...process.env, MARGIN_DATA: dataDir }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [program], { env: { ...process.env, ...(dataDir ? { MARGIN_DATA: dataDir } : {}) }, stdio: ['pipe', 'pipe', 'inherit'] });
   const waiting = new Map();
   let count = 0;
   createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); waiting.get(m.id)?.(m); waiting.delete(m.id); });

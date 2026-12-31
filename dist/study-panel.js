@@ -112,12 +112,9 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     $('studyFoot').hidden = view !== 'read' || !started || $('studyChoose').hidden;
   }
   function render() {
-    const ready = Boolean(session), { signedIn, pending, looking, chatgpt } = assistant.state(), started = ready && session.record.started, here = passage();
+    const ready = Boolean(session), { signedIn, looking } = assistant.state(), started = ready && session.record.started, here = passage();
     $('studySignIn').hidden = signedIn || looking;
     $('studyWho').hidden = !signedIn;
-    $('studyContinue').hidden = !chatgpt;
-    $('studyContinue').disabled = pending;
-    $('studyContinue').textContent = pending ? 'Finish signing in on the OpenAI tab…' : 'Continue with ChatGPT';
     $('studyIntro').hidden = started;
     if (!started) $('studyIntroText').textContent = ready
       ? `Read this paper with a tutor: ${session.passages.length} short passages. You try each one first. Then ${signedIn ? tutor() : 'your tutor'} explains it, and you choose what to go deeper into. To begin, it reads the paper once.`
@@ -611,12 +608,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   // ---- Controls
   $('studyButton').onclick = () => { if (shown) close(); else void open(); };
   $('studyClose').onclick = () => { close(); doc.focus(); };
-  $('studyContinue').onclick = () => void assistant.signIn();
-  $('studyFindClaude').onclick = async () => {
-    say('Looking for Claude Code…');
-    await assistant.refresh();
-    say(assistant.state().signedIn ? '' : 'Claude Code was not found, or is not signed in yet.');
-  };
+  $('studyContinue').onclick = () => assistant.openAccounts();
   $('studyStart').onclick = () => {
     session.record.started = true;
     void makeMap();

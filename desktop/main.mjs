@@ -202,6 +202,7 @@ handle("margin:offer", (_page, path) => {
 });
 handle("margin:left", (page, stage) => { if (stage === "kept") page.leaving?.kept(); else page.leaving?.done(); });
 handle("margin:update", (_page, action) => updateAction(action));
+handle("margin:notes", () => updates.notes());
 handle("margin:uninstall", () => uninstall());
 
 // ---- New versions
@@ -235,7 +236,7 @@ async function updateAction(action) {
     try { replacer.swap(); }
     catch {
       updates.handOver();
-      void dialog.showMessageBox(...over(), { type: "warning", message: "macOS did not let Margin replace itself.", detail: "Nothing has changed. In App settings, choose Download or Install to open the new version, then drag it onto Applications." });
+      void dialog.showMessageBox(...over(), { type: "warning", message: "macOS did not let Margin replace itself.", detail: "Nothing has changed. In Settings → Updates, choose Download or Install to open the new version, then drag it onto Applications." });
       return;
     }
   }
@@ -299,13 +300,14 @@ async function openFromMenu() {
 function buildMenu() {
   const about = { label: `About ${NAME}`, click: () => app.showAboutPanel() }, line = { type: "separator" };
   const updating = { label: "Check for Updates…", click: () => { if (!pages.size) createWindow(); command("about"); void updates.check(); } };
+  const settingsItem = { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => command("settings") };
   const removal = { label: `Uninstall ${NAME}…`, click: () => void uninstall() };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...isMac ? [{ label: NAME, submenu: [about, updating, line, { role: "services" }, line, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, line, removal, line, { role: "quit" }] }] : [],
+    ...isMac ? [{ label: NAME, submenu: [about, updating, line, settingsItem, line, { role: "services" }, line, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, line, removal, line, { role: "quit" }] }] : [],
     { label: "File", submenu: [
       { label: "New Window", accelerator: "CmdOrCtrl+N", click: () => { createWindow(); } },
       { label: "Open…", accelerator: "CmdOrCtrl+O", click: () => void openFromMenu() }, line,
-      { label: "Save Marks into the PDF", click: () => command("save") }, { label: "Export Notes…", click: () => command("exportNotes") }, line,
+      { label: "Save Marks into the PDF", click: () => command("save") }, { label: "Export Notes…", click: () => command("exportNotes") }, line, ...isMac ? [] : [settingsItem, line],
       { role: "close", label: "Close Window" }, ...isMac ? [] : [{ role: "quit" }],
     ] },
     { label: "Edit", submenu: [
@@ -315,7 +317,7 @@ function buildMenu() {
     ] },
     { label: "View", submenu: [{ role: "resetZoom", label: "Usual Size of Controls" }, { role: "zoomIn", label: "Larger Controls" }, { role: "zoomOut", label: "Smaller Controls" }, line, { role: "togglefullscreen" }, ...app.isPackaged ? [] : [{ role: "toggleDevTools" }]] },
     { role: "windowMenu" },
-    { role: "help", submenu: [{ label: "Guide and Shortcuts", click: () => command("help") }, { label: "Margin on GitHub", click: () => void shell.openExternal(`https://github.com/${REPOSITORY}`) }, ...isMac ? [] : [line, updating, removal, about]] },
+    { role: "help", submenu: [{ label: "Shortcuts", click: () => command("help") }, { label: "Margin on GitHub", click: () => void shell.openExternal(`https://github.com/${REPOSITORY}`) }, ...isMac ? [] : [line, updating, removal, about]] },
   ]));
   app.setAboutPanelOptions({ applicationName: NAME, applicationVersion: app.getVersion(), version: "", copyright: "Copyright © 2026 vandit2209. Free software under the GNU AGPL v3, without warranty. PDFs stay on this computer.", website: `https://github.com/${REPOSITORY}`, iconPath: join(here, "icons/icon.png") });
 }

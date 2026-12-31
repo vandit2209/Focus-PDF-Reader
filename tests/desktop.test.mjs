@@ -44,6 +44,7 @@ async function updating(t, { bytes = Buffer.from('the new version'), served = by
     // GitHub's API is asked only when the test says so: it allows few questions an hour.
     'https://api.github.com/repos/vandit2209/Focus-PDF-Reader/releases/latest': () => api === 200 ? Response.json({ tag_name: tag, assets: [{ ...file, browser_download_url: url }] }) : api ? new Response('', { status: api }) : assert.fail('The API was asked'),
     [url]: () => new Response(served),
+    [`https://raw.githubusercontent.com/vandit2209/Focus-PDF-Reader/${tag}/dist/whats-new.md`]: () => new Response('## Margin 1.2\nNew.'),
   };
   const fetch = async address => (answers[address] ?? (() => assert.fail(`Unexpected address ${address}`)))();
   const updates = createUpdates({ current: '1.1.1', folder, auto, ending: '-mac.dmg', replacer, fetch, tell: s => { if (phases.at(-1) !== s.phase) phases.push(s.phase); }, keepAuto: async on => kept.push(on) });
@@ -51,7 +52,9 @@ async function updating(t, { bytes = Buffer.from('the new version'), served = by
 }
 test('a new version is found, downloaded, checked and kept until the next start', async t => {
   const { updates, folder, phases, kept } = await updating(t);
+  assert.equal(await updates.notes(), '');
   await Promise.all([updates.check(), updates.check()]);
+  assert.equal(await updates.notes(), '## Margin 1.2\nNew.');
   assert.deepEqual([updates.state.phase, updates.state.latest], ['available', '1.2.0']);
   await updates.download();
   assert.deepEqual(phases, ['checking', 'available', 'downloading', 'ready']);

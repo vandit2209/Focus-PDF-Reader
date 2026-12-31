@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, stat, symlink } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { createClaude, TOOLS } from '../scripts/claude.mjs';
+import { commandFor, createClaude, TOOLS } from '../scripts/claude.mjs';
 import { packExtension } from '../scripts/extension.mjs';
 import { startExtension } from './claude-tool.mjs';
 
@@ -109,4 +109,23 @@ test('the extension speaks the protocol, and its packed file is up to date', asy
   assert.equal((await extension.ask('initialize', {})).result.serverInfo.version, manifest.version);
   assert.ok(tools.every(tool => tool.annotations.destructiveHint === false));
   assert.ok((await packExtension()).equals(await readFile('dist/margin.mcpb')), 'Run node scripts/extension.mjs');
+});
+test('Claude Code gets a command that works from Margin\'s own folder', async t => {
+  const { dataDir, claude, post } = await setup(t), program = join(dataDir, 'claude-code-link.mjs');
+  const { command } = await post('command', {});
+  assert.equal(command, commandFor(program));
+  const start = 'claude mcp add --scope user margin -- node ';
+  for (const [path, platform, home, expected] of [
+    ['/Users/ann/Library/Application Support/Margin Desktop/x.mjs', 'darwin', '/Users/ann', '"$HOME/Library/Application Support/Margin Desktop/x.mjs"'],
+    ['/home/ann/.config/Margin Desktop/x.mjs', 'linux', '/home/ann', '"$HOME/.config/Margin Desktop/x.mjs"'],
+    ['C:\\Users\\ann\\AppData\\Roaming\\Margin Desktop\\x.mjs', 'win32', 'C:\\Users\\ann', '"$HOME\\AppData\\Roaming\\Margin Desktop\\x.mjs"'],
+    ['/Volumes/a $b/x.mjs', 'darwin', '/Users/ann', '"/Volumes/a \\$b/x.mjs"'], ['/Users/anna/x.mjs', 'darwin', '/Users/ann', '"/Users/anna/x.mjs"'],
+  ]) assert.equal(commandFor(path, { platform, home }), start + expected);
+  await post('switch', { on: true });
+  const extension = startExtension(undefined, program); // It finds the folder it lies in.
+  t.after(extension.end);
+  assert.equal((await extension.ask('tools/list')).result.tools.length, TOOLS.length);
+  await writeFile(program, 'old');
+  await claude.start();
+  assert.deepEqual(await readFile(program), await readFile('extension/server/index.mjs')); // Renewed with Margin.
 });

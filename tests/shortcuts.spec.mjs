@@ -17,7 +17,7 @@ test('shortcuts can be recorded, combined, moved, cleared and put back', async (
   await page.goto(url);
   await open(page);
   await page.keyboard.press('?');
-  const dialog = page.locator('#helpDialog'), message = page.locator('#shortcutMessage');
+  const dialog = page.locator('#settingsDialog'), message = page.locator('#shortcutMessage');
   await expect(dialog).toBeVisible();
   await page.screenshot({ path: 'tests/shortcuts.png' });
   // One key.
@@ -68,7 +68,7 @@ test('shortcuts can be recorded, combined, moved, cleared and put back', async (
     await page.locator('#colors [data-color="yellow"]').click();
   }
   // One action back, taking its key again; then everything.
-  await page.locator('#helpButton').click();
+  await page.keyboard.press('?');
   // The instruction stays in view beside the last shortcut, also on a phone.
   for (const [width, height] of [[1440, 700], [390, 844]]) {
     await page.setViewportSize({ width, height });
