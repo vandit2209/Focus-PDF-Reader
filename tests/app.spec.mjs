@@ -114,6 +114,8 @@ test('ChatGPT sign-in opens the usual browser, and its local listener is gone af
   await margin.open(await margin.write('Ask.pdf'));
   await page.keyboard.press('q');
   await page.keyboard.press('q');
+  await page.locator('#settingsButton').click(); // This computer may have Claude, and then no sign-in is offered beside the question.
+  await page.locator('#settingsAccountsTab').click();
   await page.getByRole('button', { name: 'Continue with ChatGPT' }).click();
   await expect.poll(() => margin.seen('links')).toHaveLength(1);
   const url = new URL((await margin.seen('links'))[0]), back = new URL(url.searchParams.get('redirect_uri'));
@@ -181,7 +183,7 @@ test('hostile code inside a page reaches neither the network, the computer, nor 
   }, at);
   expect(got).toMatchObject({ node: 'undefined,undefined,undefined,undefined', fetch: 'no', image: 'no', socket: 'no', file: 'no', outside: 'no', source: 'no', noToken: 401,
     camera: 'no', location: 'no', clipboard: 'no', evaluated: 'no', ran: false, demo: 'undefined,no,no,no,no,no' });
-  expect(got.bridge).toBe('hello,left,offer,onCommand,onLeave,onOpen,onUpdate,report,uninstall,update');
+  expect(got.bridge).toBe('hello,left,notes,offer,onCommand,onLeave,onOpen,onUpdate,report,uninstall,update');
   await page.evaluate(at => { location.href = `${at}/navigate`; }, at);
   await page.waitForTimeout(400);
   // Asked directly: Playwright itself keeps waiting for the navigation that was refused.
@@ -204,9 +206,9 @@ test('uninstalling removes Margin’s folder and nothing else, and warns about m
   await mark(page); // Not yet saved when Uninstall is pressed.
   await expect(page.locator('#annotationCount')).toHaveText('1 mark');
   const untouched = await readFile(signed);
-  await page.locator('#helpButton').click();
-  await page.locator('#appFromHelp').click();
-  await expect(page.locator('#appDialog')).toBeVisible();
+  await page.locator('#settingsButton').click();
+  await page.locator('#settingsUninstallTab').click();
+  await expect(page.locator('#settingsUninstall')).toBeVisible();
   // The first time, change of mind: nothing happens.
   await margin.script('answers', 0, 1);
   await page.locator('#uninstallButton').click();
@@ -238,7 +240,9 @@ test('a new version is announced once, can wait, and the choice to look for it i
   await news({ phase: 'ready' });
   await expect(page.locator('#updateNoticeButton')).toHaveText('Install');
   await margin.menu('Check for Updates…'); // The app itself asks GitHub here.
-  await expect(page.locator('#appDialog')).toBeVisible();
+  await expect(page.locator('#settingsUpdates')).toBeVisible();
+  await expect(page.locator('#newsText h2').first()).toHaveText(/^Margin \d/); // Its own notes, without opening GitHub.
+  expect(await margin.seen('links')).toHaveLength(0);
   await expect(page.locator('#updateStatus')).not.toHaveText(/Looking|9\.9\.0/, { timeout: 25000 });
   await page.locator('#updateAuto').uncheck();
   await expect.poll(() => readFile(join(margin.data, 'settings.json'), 'utf8').then(JSON.parse).then(s => s.autoUpdate, () => null)).toBe(false);

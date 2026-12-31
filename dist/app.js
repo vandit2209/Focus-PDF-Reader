@@ -13,6 +13,8 @@ import { connectLibrary } from "./local-files.js";
 import { createClaude } from "./claude.js";
 import { drawPage } from "./page-image.js";
 import { createDesktop } from "./desktop.js";
+import { createSettings } from "./settings.js";
+import { createNews } from "./whats-new.js";
 import { marksJob } from "./marks-client.js";
 import { placeMarker } from "./marker-layout.js";
 import { charStops, collectWidths } from "./word-fit.js";
@@ -26,6 +28,7 @@ import { createShortcuts, label as comboLabel, normalize as normalizeCombo } fro
 import { buildIndex, findAll, matchParts, snippet, normalizeQuery } from "./search.js";
 pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.mjs";
 const $ = (id) => document.getElementById(id);
+const settings = createSettings();
 const shortcuts = createShortcuts({ list: $("shortcutList"), message: $("shortcutMessage"), resetAll: $("shortcutReset"),
   exportButton: $("shortcutExport"), importButton: $("shortcutImport"), importInput: $("shortcutFile"), place: $("shortcutPlace"), download });
 const palette = {
@@ -866,7 +869,7 @@ async function pagesAround(mark, scope) {
   }
   return pages;
 }
-const assistant = createAssistant({ toast, ready: libraryReady.then(found => found?.chatgpt ?? null), claudeReady: libraryReady.then(found => found?.claudeCode ?? null),
+const assistant = createAssistant({ toast, settings, ready: libraryReady.then(found => found?.chatgpt ?? null), claudeReady: libraryReady.then(found => found?.claudeCode ?? null),
   document: () => state.pdf, download,
   context: async (mark, scope) => ({ title: $("fileName").textContent, sentence: mark.text, pages: await pagesAround(mark, scope) }) });
 const ask = createAskPanel({
@@ -989,7 +992,7 @@ const study = createStudy({ assistant, toast,
     questions: page => state.marks.filter(m => m.question && m.note).sort((a, b) => Math.abs(a.start.page - page) - Math.abs(b.start.page - page)).slice(0, 12).map(m => m.note),
   } });
 // ---- The Claude app may read along, once switched on (claude.js)
-const claude = createClaude({ ready: libraryReady, toast, download,
+const claude = createClaude({ ready: libraryReady, toast, download, settings,
   doc: {
     id: () => state.ready ? stateId(state.key).slice(0, 16) : null,
     title: () => $("fileName").textContent,
@@ -2904,8 +2907,7 @@ document.addEventListener('fullscreenchange', () => {
   $("fullscreenButton").dataset.title = label;
   describeKeys($("fullscreenButton"));
 });
-$("helpButton").onclick = () => { $("helpDialog").showModal(); shortcuts.render(); $("helpDialog").scrollTop = 0; };
-$("closeHelp").onclick = () => $("helpDialog").close();
+settings.onShow('keys', () => shortcuts.render());
 window.addEventListener("resize", () => {
   applySidebarWidth();
   layoutPages();
@@ -2933,10 +2935,10 @@ const RUN = {
   fullscreen: () => void toggleFullscreen(), sidebar: () => press('sidebarToggle'),
   zoomIn: () => zoom(.15), zoomOut: () => zoom(-.15), zoomFit: () => press('zoomLabel'),
   layout: () => { const layout = $("bookLayout"); if (layout.disabled) return; layout.value = layout.value === 'single' ? 'spread' : 'single'; layout.dispatchEvent(new Event('change')); },
-  help: () => press('helpButton'),
+  help: () => settings.open('keys'), settings: () => settings.open(),
 };
 const REPEATS = new Set(['next', 'previous', 'down', 'up', 'nextPage', 'previousPage', 'undo', 'redo', 'zoomIn', 'zoomOut']);
-const AT_HOME = new Set(['open', 'recents', 'help', 'fullscreen']); // Without an open PDF.
+const AT_HOME = new Set(['open', 'recents', 'help', 'settings', 'fullscreen']); // Without an open PDF.
 const WHILE_TYPING = new Set(['search', 'save', 'askChatGPT', 'fullscreen']);
 /** The question after or before the open one, or after the reading place. */
 function nextQuestion(direction) {
@@ -2974,7 +2976,7 @@ function menuCommand(name) {
   if (field && (name === 'undo' || name === 'redo')) document.execCommand(name);
   else if (!document.querySelector('dialog[open]') && (state.ready ? !state.navigating : AT_HOME.has(name))) RUN[name]?.();
 }
-const desktop = createDesktop({ leave, toast, command: menuCommand, folder: () => library?.folder,
+const desktop = createDesktop({ leave, toast, settings, news: createNews({ settings }), command: menuCommand, folder: () => library?.folder,
   open: id => libraryReady.then(() => openFromDisk(id)) });
 /** Tooltips and hints name the keys in use. */
 function describeKeys(node) {

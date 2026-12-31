@@ -24,11 +24,15 @@ test('sign in, ask about a sentence, stop, and sign out', async ({ page, context
     await page.keyboard.press('q');
     await page.locator('#askQuestion').fill('What does this mean?');
     await page.locator('#aiPanel').screenshot({ path: 'tests/chatgpt-card-out.png' });
+    await page.locator('#aiConnectOpen').click();
+    await expect(page.locator('#settingsAccounts')).toBeVisible();
     const popup = context.waitForEvent('page');
     await page.getByRole('button', { name: 'Continue with ChatGPT' }).click();
     await expect((await popup).locator('body')).toContainText('You are signed in');
     await expect(page.locator('#aiWelcome')).toBeVisible();
     await page.getByRole('button', { name: 'Got it' }).click();
+    await expect(page.locator('#aiSignOut')).toBeVisible();
+    await page.locator('#closeSettings').click();
     await expect(page.locator('#aiModel option')).toHaveText(['Big model', 'Small model']);
     const effort = page.locator('#aiEffort');
     await expect(effort.locator('option')).toHaveText(['Usual effort (medium)', 'Low effort', 'Medium effort', 'Extra high effort']);
@@ -70,8 +74,9 @@ test('sign in, ask about a sentence, stop, and sign out', async ({ page, context
     await expect(usagePage).toHaveURL('https://chatgpt.com/settings/usage');
     expect(await usagePage.evaluate(() => [innerWidth, window.opener])).toEqual([520, null]);
     await usagePage.close();
-    await expect(page.locator('#aiSignOut')).toBeVisible(); // Without opening anything.
+    await page.locator('#aiAccountsOpen').click();
     await expect(page.locator('#aiEmail')).toHaveText('reader@example.com');
+    await page.locator('#closeSettings').click();
     await page.screenshot({ path: 'tests/chatgpt-panel.png' });
     const card = page.locator('#aiPanel');
     for (const width of [300, 372, 760]) {
@@ -100,6 +105,7 @@ test('sign in, ask about a sentence, stop, and sign out', async ({ page, context
     await page.keyboard.press('q');
     await expect(page.locator('#askAnswer')).toHaveValue(/value\.\n\nPartial$/);
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/access-0|refresh-0/);
+    await page.locator('#aiAccountsOpen').click();
     await page.locator('#aiSignOut').click();
     await expect(page.getByRole('button', { name: 'Continue with ChatGPT as reader@example.com' })).toBeVisible();
     await expect(page.locator('#aiStorage')).toContainText('Secure storage is unavailable');
@@ -107,6 +113,8 @@ test('sign in, ask about a sentence, stop, and sign out', async ({ page, context
     await page.getByRole('button', { name: 'Forget reader@example.com' }).click();
     await expect(page.locator('#aiSaved')).toBeHidden();
     await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeVisible();
+    await page.locator('#closeSettings').click();
+    await expect(page.locator('#aiConnect')).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     chatgpt.cancel();

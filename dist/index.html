@@ -20,20 +20,11 @@
     <header class="topbar">
       <a class="brand" href="./" aria-label="Margin home"
         ><span class="brand-icon">m<span>·</span></span
-        >margin<span class="app-version" title="Version of Margin">v2.0</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
+        >margin<span class="app-version" title="Version of Margin">v2.0.1</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
       >
       <div id="headerActions" class="header-actions">
         <span class="local-label">◉ Files stay on your device</span
-        ><button id="appButton" class="button" hidden>App settings</button
-        ><button
-          id="helpButton"
-          class="icon-button"
-          aria-label="Keyboard shortcuts"
-          title="Keyboard shortcuts: see and change them"
-          data-keys="help"
-        >
-          ?</button
-        ><button id="recentsButton" class="button">Recents</button><button id="openButton" class="button primary">Open PDF</button>
+        ><button id="settingsButton" class="button" aria-label="Settings" title="Settings" data-keys="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6" stroke-width="3.2" stroke-dasharray="3.2 3.555" stroke-linecap="butt"/><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.6"/></svg><span>Settings</span></button><button id="recentsButton" class="button">Recents</button><button id="openButton" class="button primary">Open PDF</button>
       </div>
     </header>
     <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden />
@@ -89,7 +80,7 @@
     </main>
     <section id="reader" hidden aria-label="PDF reader">
       <div id="readerToolbar" class="toolbar">
-        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v2.0</span></a>
+        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v2.0.1</span></a>
         <button id="sidebarToggle" class="icon-button" aria-controls="documentSidebar" aria-expanded="true" aria-label="Hide page sidebar" title="Hide page sidebar" data-keys="sidebar">☰</button>
         <div class="document-title">
           <strong id="fileName"></strong><small id="fileInfo"></small>
@@ -174,9 +165,7 @@
           <div id="studyBody">
           <section id="studySignIn" class="ai-panel" hidden>
             <p>Study mode uses your own ChatGPT or Claude plan.</p>
-            <div class="ai-row"><button id="studyContinue" class="button">Continue with ChatGPT</button></div>
-            <p>For Claude, install <a href="https://claude.com/claude-code" target="_blank" rel="noopener noreferrer">Claude Code</a> on this computer and sign in to it once.</p>
-            <div class="ai-row"><button id="studyFindClaude" class="button">Look for Claude again</button></div>
+            <div class="ai-row"><button id="studyContinue" class="button study-main">Sign in</button></div>
           </section>
           <div id="studyRest" role="tabpanel" aria-labelledby="studyTabRead">
           <section id="studyIntro" class="ai-panel">
@@ -276,10 +265,6 @@
           <textarea id="askAnswer" rows="6" placeholder="Write an answer. Paste or drop images here too."></textarea>
           <details id="claudePanel" class="ai-panel">
             <summary>Ask Claude</summary>
-            <div id="claudeSetup" hidden>
-              <p id="claudeSetupText"></p>
-              <button id="claudeAgain" class="button">Check again</button>
-            </div>
             <button id="claudeConnect" class="button" hidden>Connect the Claude app instead</button>
             <div class="ai-row">
               <label for="claudeScope">Include</label>
@@ -329,36 +314,14 @@
                 <p data-who="claude">Your question, the marked text, the document name, the text of the pages you chose and, with <b>Page images</b> on, a picture of the marked page and of pages without text go to Anthropic, through the Claude Code on this computer and your own sign-in there. It can only answer: it gets no access to files or commands. The PDF file itself is not sent.</p>
             </details>
             <a id="aiManage" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" title="Opens your usage in a small window">Manage usage</a>
+            <button id="aiAccountsOpen" class="text-link" title="Sign in, switch or sign out">Accounts</button>
             </div>
             </div>
             <p id="aiMessage" class="ai-message" role="status"></p>
-            <div id="aiSignedOut" hidden>
-              <p>Use your ChatGPT plan to answer questions about this PDF.</p>
-              <div id="aiAccounts"></div>
+            <div id="aiConnect" hidden>
+              <p>Use your own ChatGPT or Claude plan to answer questions about this PDF.</p>
+              <button id="aiConnectOpen" class="button">Sign in</button>
             </div>
-            <div id="aiPending" hidden>
-              <span>Finish signing in on the OpenAI tab…</span>
-              <button id="aiCancel" class="tool-button">Cancel</button>
-            </div>
-            <div id="aiSignedIn" hidden>
-              <div class="ai-account">
-                <span id="aiAvatar" class="ai-avatar" aria-hidden="true"></span>
-                <div class="ai-who">
-                  <strong id="aiEmail"></strong>
-                  <span>Using ChatGPT plan</span>
-                </div>
-                <div class="ai-account-actions">
-                  <button id="aiSwitch" class="button" title="Use another ChatGPT account">Switch</button>
-                  <button id="aiSignOut" class="button">Sign out</button>
-                </div>
-              </div>
-            </div>
-            <details id="aiSaved" hidden>
-              <summary>Manage ChatGPT accounts</summary>
-              <div id="aiSavedList"></div>
-              <button id="aiLogoutAll" class="button">Sign out all accounts here</button>
-            </details>
-            <p id="aiStorage" role="status" hidden></p>
           </section>
           <div class="ask-images">
             <div id="answerThumbs" aria-label="Answer images"></div>
@@ -461,105 +424,159 @@
       <ul id="recentList" aria-label="Recent PDFs"></ul>
       <p class="recents-note">Your last 10 PDFs, saved on this device. The browser may hide the original folder location. To see marks made somewhere else, such as in the Margin app, choose the file again with Open PDF.</p>
     </dialog>
-    <dialog id="helpDialog">
-      <button
-        id="closeHelp"
-        class="icon-button close-dialog"
-        aria-label="Close shortcuts"
-      >
-        ×</button
-      ><span class="eyebrow">A SMALL GUIDE</span>
-      <button id="appFromHelp" class="button" hidden>App: updates, uninstall</button>
-      <button id="claudeFromHelp" class="button" hidden>Connect Claude</button>
-      <h2>Find your reading rhythm.</h2>
-      <p class="shortcut-intro">Click a key to change it, then press the new one, alone or with others such as <kbd data-combo="Mod+Shift+k"></kbd>. Changes are kept in <span id="shortcutPlace">this browser</span>.</p>
-      <p id="shortcutMessage" role="status"></p>
-      <div id="shortcutList"></div>
-      <div class="shortcut-tools">
-        <button id="shortcutExport" class="button">Export keys</button>
-        <button id="shortcutImport" class="button">Import keys</button>
-        <button id="shortcutReset" class="button">Put back all the usual keys</button>
-        <input id="shortcutFile" type="file" accept="application/json,.json" aria-label="Shortcuts file" hidden />
-      </div>
-      <p><kbd>Esc</kbd> always cancels an unfinished mark. By touch, swipe up or down in Sentence focus for the next or previous sentence.</p>
-      <p>
-        Click any word to place your focus. Start a mark, move or hover to
-        preview, then press the shortcut again to keep it. Ranges work in either
-        direction and across pages. Pressing <kbd data-key="note">N</kbd> or <kbd data-key="question">Q</kbd> twice
-        in one place takes the whole sentence.
-      </p>
-      <p>
-        Hold and drag a page to turn it, and keep holding to peek. In One side,
-        drag right to go back and left to go forward, anywhere on the page or
-        the empty space beside it. The <strong>Drag</strong> slider sets how far
-        you need to move.
-      </p>
-      <p>
-        Press <kbd data-key="select">T</kbd> or choose <strong>Select</strong> and a drag selects
-        text instead of turning the page; press it again to turn. Hold
-        <kbd>⌥ / alt</kbd> to select once. Copy with <kbd>⌘C</kbd>,
-        <kbd>ctrl C</kbd> or right-click.
-      </p>
-      <p>
-        Click a mark
-        to recolor, note or remove it. A question opens a panel
-        beside the page for a written answer and images. Marks are
-        written back into the same PDF as you go, where other apps can see them
-        and Margin can still undo or remove them later. The untouched original
-        is backed up once, in Margin’s folder.
-      </p>
-      <p id="sourceNote">
-        Margin is free software, © 2026 vandit2209, under the
-        <a href="https://github.com/vandit2209/Focus-PDF-Reader/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL v3</a>,
-        without warranty. Its
-        <a href="https://github.com/vandit2209/Focus-PDF-Reader" target="_blank" rel="noopener noreferrer">source code</a>
-        is on GitHub.
-      </p>
-    </dialog>
-    <dialog id="appDialog">
-      <button id="closeApp" class="icon-button close-dialog" aria-label="Close app settings">×</button>
-      <span id="appVersion" class="eyebrow"></span>
-      <h2>Margin on this computer</h2>
-      <h3>Updates</h3>
-      <p id="updateStatus" role="status"></p>
-      <div class="shortcut-tools">
-        <button id="updateButton" class="button primary">Check for updates</button>
-        <button id="updateNotes" class="button">What’s new</button>
-      </div>
-      <label class="app-choice"><input id="updateAuto" type="checkbox" checked /> Look for new versions on GitHub by itself</label>
-      <h3>Your marks</h3>
-      <p>Marks, notes, questions and answers are saved inside your PDF. Open the same file on the Margin website, or send it to a friend who has Margin, and they are all there. Signed and password-protected PDFs cannot be changed, so their marks stay in Margin until you save a copy or export your notes.</p>
-      <h3>Uninstall</h3>
-      <p>Removes the app and everything it kept for itself in <span id="appFolder"></span>. Your PDFs stay where they are, with their marks.</p>
-      <button id="uninstallButton" class="button danger">Uninstall Margin…</button>
-    </dialog>
-    <dialog id="claudeDialog">
-      <button id="closeClaude" class="icon-button close-dialog" aria-label="Close">×</button>
-      <span class="eyebrow">CONNECT CLAUDE</span>
-      <h2>Ask Claude about what you are reading</h2>
-      <p>Chat in the Claude app on this computer, with your own Claude account. Claude sees the PDF that is open here and the sentence you are on.</p>
-      <label class="app-choice"><input id="claudeOn" class="pill-switch" type="checkbox" /> Let Claude read along in Margin</label>
-      <p id="claudeState" role="status"></p>
-      <h3>Set it up once</h3>
-      <ol>
-        <li>Install the <a href="https://claude.com/download" target="_blank" rel="noopener noreferrer">Claude app</a> and sign in.</li>
-        <li>Save the extension: <button id="claudeFile" class="button">Save Margin.mcpb</button></li>
-        <li>Double-click the saved file and choose <b>Install</b> in Claude.</li>
-      </ol>
-      <h3>Then ask, for example</h3>
-      <ul>
-        <li>Explain the sentence I am on in Margin.</li>
-        <li>Answer my open questions in Margin and write the answers there.</li>
-        <li>Quiz me on what I highlighted.</li>
-      </ul>
-      <h3>What Claude can do</h3>
-      <p>It reads pages, your marks, notes and answers, and only when a chat calls for it. What it reads goes to Anthropic. It can add answers and notes, which <b>Undo</b> takes back. It cannot delete anything, change your own words, or see other files.</p>
-    </dialog>
     <div id="updateNotice" role="status" hidden>
       <span id="updateNoticeText"></span>
       <button id="updateNoticeButton" class="button primary"></button>
       <button id="updateLater" class="tool-button">Later</button>
     </div>
+    <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+      <button id="closeSettings" class="icon-button close-dialog" aria-label="Close settings">×</button>
+      <div class="settings-side">
+        <strong id="settingsTitle">Settings</strong>
+        <div id="settingsTabs" role="tablist" aria-orientation="vertical" aria-label="Settings">
+          <button id="settingsAccountsTab" role="tab" data-section="accounts" aria-controls="settingsAccounts" hidden>Accounts</button>
+          <button id="settingsClaudeTab" role="tab" data-section="claude" aria-controls="settingsClaude" hidden>Connect Claude</button>
+          <button id="settingsKeysTab" role="tab" data-section="keys" aria-controls="settingsKeys">Shortcuts</button>
+          <button id="settingsGuideTab" role="tab" data-section="guide" aria-controls="settingsGuide">Reading guide</button>
+          <button id="settingsUpdatesTab" role="tab" data-section="updates" aria-controls="settingsUpdates">Updates</button>
+          <button id="settingsAboutTab" role="tab" data-section="about" aria-controls="settingsAbout">About</button>
+          <button id="settingsUninstallTab" role="tab" data-section="uninstall" aria-controls="settingsUninstall" hidden>Uninstall</button>
+        </div>
+      </div>
+      <div id="settingsBody">
+          <section id="settingsAccounts" role="tabpanel" aria-labelledby="settingsAccountsTab" hidden>
+            <h2>Accounts</h2>
+            <p>Margin asks with your own plans. Pick the model in the question panel or in Study mode.</p>
+            <h3>ChatGPT</h3>
+            <div id="aiSignedOut" hidden>
+              <p>Not signed in. Your own ChatGPT plan can answer questions and teach in Study mode.</p>
+              <div id="aiAccounts"></div>
+            </div>
+            <div id="aiPending" hidden>
+              <span>Finish signing in on the OpenAI tab…</span>
+              <button id="aiCancel" class="tool-button">Cancel</button>
+            </div>
+            <div id="aiSignedIn" hidden>
+              <div class="ai-account">
+                <span id="aiAvatar" class="ai-avatar" aria-hidden="true"></span>
+                <div class="ai-who">
+                  <strong id="aiEmail"></strong>
+                  <span>Using ChatGPT plan</span>
+                </div>
+                <div class="ai-account-actions">
+                  <button id="aiSwitch" class="button" title="Use another ChatGPT account">Switch</button>
+                  <button id="aiSignOut" class="button">Sign out</button>
+                </div>
+              </div>
+            </div>
+            <details id="aiSaved" hidden>
+              <summary>Manage ChatGPT accounts</summary>
+              <div id="aiSavedList"></div>
+              <button id="aiLogoutAll" class="button">Sign out all accounts here</button>
+            </details>
+            <p id="aiStorage" role="status" hidden></p>
+            <h3>Claude</h3>
+            <p id="claudeSetupText" role="status">Looking for Claude Code…</p>
+            <label id="claudeUseRow" class="app-choice" hidden><input id="claudeUse" class="pill-switch" type="checkbox" checked /> Use Claude in Margin</label>
+            <p id="claudeSignOut" hidden>Margin uses the sign-in of Claude Code and never sees it. Switching this off signs Claude out of Margin only. To sign out of Claude Code itself, run <code>claude auth logout</code> in a terminal.</p>
+            <button id="claudeAgain" class="button">Check again</button>
+            <p id="accountMessage" class="ai-message" role="status"></p>
+          </section>
+          <section id="settingsClaude" role="tabpanel" aria-labelledby="settingsClaudeTab" hidden>
+            <h2>Connect Claude</h2>
+            <p>Chat in the Claude app or Claude Code on this computer, with your own Claude account. Claude sees the PDF that is open here and the sentence you are on.</p>
+            <label class="app-choice"><input id="claudeOn" class="pill-switch" type="checkbox" /> Let Claude read along in Margin</label>
+            <p id="claudeState" role="status"></p>
+            <h3>Set it up once: Claude app</h3>
+            <ol>
+              <li>Install the <a href="https://claude.com/download" target="_blank" rel="noopener noreferrer">Claude app</a> and sign in.</li>
+              <li>Save the extension: <button id="claudeFile" class="button">Save Margin.mcpb</button></li>
+              <li>Double-click the saved file and choose <b>Install</b> in Claude.</li>
+            </ol>
+            <h3>Or: Claude Code</h3>
+            <p>Run this as it is in a terminal (<b>PowerShell</b> on Windows), then start Claude Code anew. It needs <a href="https://nodejs.org" target="_blank" rel="noopener noreferrer">Node.js</a>.</p>
+            <div class="command"><code id="claudeCommand" tabindex="0"></code><button id="claudeCommandCopy" class="button" disabled>Copy</button></div>
+            <h3>Then ask, for example</h3>
+            <ul>
+              <li>Explain the sentence I am on in Margin.</li>
+              <li>Answer my open questions in Margin and write the answers there.</li>
+              <li>Quiz me on what I highlighted.</li>
+            </ul>
+            <h3>What Claude can do</h3>
+            <p>It reads pages, your marks, notes and answers, and only when a chat calls for it. What it reads goes to Anthropic. It can add answers and notes, which <b>Undo</b> takes back. It cannot delete anything, change your own words, or see other files.</p>
+          </section>
+          <section id="settingsKeys" role="tabpanel" aria-labelledby="settingsKeysTab" hidden>
+            <h2>Shortcuts</h2>
+            <p class="shortcut-intro">Click a key to change it, then press the new one, alone or with others such as <kbd data-combo="Mod+Shift+k"></kbd>. Changes are kept in <span id="shortcutPlace">this browser</span>.</p>
+            <p id="shortcutMessage" role="status"></p>
+            <div id="shortcutList"></div>
+            <div class="shortcut-tools">
+              <button id="shortcutExport" class="button">Export keys</button>
+              <button id="shortcutImport" class="button">Import keys</button>
+              <button id="shortcutReset" class="button">Put back all the usual keys</button>
+              <input id="shortcutFile" type="file" accept="application/json,.json" aria-label="Shortcuts file" hidden />
+            </div>
+            <p><kbd>Esc</kbd> always cancels an unfinished mark. By touch, swipe up or down in Sentence focus for the next or previous sentence.</p>
+          </section>
+          <section id="settingsGuide" role="tabpanel" aria-labelledby="settingsGuideTab" hidden>
+            <h2>Find your reading rhythm</h2>
+            <p>
+              Click any word to place your focus. Start a mark, move or hover to
+              preview, then press the shortcut again to keep it. Ranges work in either
+              direction and across pages. Pressing <kbd data-key="note">N</kbd> or <kbd data-key="question">Q</kbd> twice
+              in one place takes the whole sentence.
+            </p>
+            <p>
+              Hold and drag a page to turn it, and keep holding to peek. In One side,
+              drag right to go back and left to go forward, anywhere on the page or
+              the empty space beside it. The <strong>Drag</strong> slider sets how far
+              you need to move.
+            </p>
+            <p>
+              Press <kbd data-key="select">T</kbd> or choose <strong>Select</strong> and a drag selects
+              text instead of turning the page; press it again to turn. Hold
+              <kbd>⌥ / alt</kbd> to select once. Copy with <kbd>⌘C</kbd>,
+              <kbd>ctrl C</kbd> or right-click.
+            </p>
+            <p>
+              Click a mark
+              to recolor, note or remove it. A question opens a panel
+              beside the page for a written answer and images. Marks are
+              written back into the same PDF as you go, where other apps can see them
+              and Margin can still undo or remove them later. The untouched original
+              is backed up once, in Margin’s folder.
+            </p>
+          </section>
+          <section id="settingsUpdates" role="tabpanel" aria-labelledby="settingsUpdatesTab" hidden>
+            <h2 id="updatesTitle">Updates</h2>
+            <div id="updateControls" hidden>
+              <p id="updateStatus" role="status"></p>
+              <div class="shortcut-tools"><button id="updateButton" class="button primary">Check for updates</button></div>
+              <label class="app-choice"><input id="updateAuto" type="checkbox" checked /> Look for new versions on GitHub by itself</label>
+              <h3>What’s new</h3>
+            </div>
+            <p id="newsMessage" role="status"></p>
+            <div id="newsText"></div>
+          </section>
+          <section id="settingsAbout" role="tabpanel" aria-labelledby="settingsAboutTab" hidden>
+            <h2>About Margin</h2>
+            <p>A quieter way to read, highlight, and make sense of your PDFs. Version <span id="aboutVersion"></span>.</p>
+            <p id="sourceNote">
+              Margin is free software, © 2026 vandit2209, under the
+              <a href="https://github.com/vandit2209/Focus-PDF-Reader/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL v3</a>,
+              without warranty.
+            </p>
+            <a class="button github-link" href="https://github.com/vandit2209/Focus-PDF-Reader" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>Source code on GitHub</a>
+          </section>
+          <section id="settingsUninstall" role="tabpanel" aria-labelledby="settingsUninstallTab" hidden>
+            <h2>Uninstall</h2>
+            <p>Removes the app and everything it kept for itself in <span id="appFolder"></span>. Your PDFs stay where they are, with their marks.</p>
+            <button id="uninstallButton" class="button danger">Uninstall Margin…</button>
+            <h3>Your marks</h3>
+            <p>Marks, notes, questions and answers are saved inside your PDF. Open the same file on the Margin website, or send it to a friend who has Margin, and they are all there. Signed and password-protected PDFs cannot be changed, so their marks stay in Margin until you save a copy or export your notes.</p>
+          </section>
+      </div>
+    </dialog>
     <dialog id="passwordDialog">
       <form method="dialog">
         <span class="eyebrow">PROTECTED DOCUMENT</span>

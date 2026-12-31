@@ -27,8 +27,8 @@ async function connected({ context }, run) {
   finally { extension.end(); await claude.stop(); server.closeAllConnections(); await new Promise(done => server.close(done)); await rm(dataDir, { recursive: true, force: true }); }
 }
 async function switchOn(page) {
-  await page.locator('#helpButton').click();
-  await page.locator('#claudeFromHelp').click();
+  await page.locator('#settingsButton').click();
+  await page.locator('#settingsClaudeTab').click();
   await expect(page.locator('#claudeState')).toContainText('Off');
   await page.locator('#claudeOn').check();
   await expect(page.locator('#claudeState')).toContainText('On.');
@@ -42,7 +42,13 @@ test('Claude reads the open paper, answers a question and adds a note, and both 
   const saving = page.waitForEvent('download');
   await page.locator('#claudeFile').click();
   expect((await saving).suggestedFilename()).toBe('Margin.mcpb');
-  await page.locator('#closeClaude').click();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await expect(page.locator('#claudeCommand')).toContainText('claude mcp add --scope user margin -- node ');
+  await page.locator('#claudeCommandCopy').click();
+  await expect(page.locator('#toast')).toContainText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await page.locator('#claudeCommand').textContent());
+  if (process.env.LINK_SHOT) { await page.locator('#settingsDialog').screenshot({ path: process.env.LINK_SHOT }); }
+  await page.locator('#closeSettings').click();
   await page.locator('#viewport').focus();
 
   const here = await place(extension), { document } = here;
@@ -91,7 +97,7 @@ test('Claude reads the open paper, answers a question and adds a note, and both 
 test('Claude means the window used last, and does not write into another paper', ({ context }) => connected({ context }, async ({ openPaper, extension, errors }) => {
   const one = await openPaper('One.pdf');
   await switchOn(one);
-  await one.locator('#closeClaude').click();
+  await one.locator('#closeSettings').click();
   const first = await place(extension);
   const two = await openPaper('Two.pdf');
   await expect.poll(async () => (await place(extension)).title).toBe('Two.pdf');
@@ -101,8 +107,8 @@ test('Claude means the window used last, and does not write into another paper',
   await two.close();
   await expect.poll(async () => (await place(extension).catch(() => ({}))).title, { timeout: 10000 }).toBe('One.pdf');
   await one.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await one.locator('#helpButton').click();
-  await one.locator('#claudeFromHelp').click();
+  await one.locator('#settingsButton').click();
+  await one.locator('#settingsClaudeTab').click();
   await expect(one.locator('#claudeState')).toContainText('Claude last asked at');
   await one.locator('#claudeOn').uncheck();
   await expect(one.locator('#claudeState')).toContainText('Off');
@@ -116,7 +122,7 @@ test('the app connects to Claude too, and again after a restart', async () => {
     const path = await margin.write('Paper.pdf');
     await margin.open(path);
     await switchOn(margin.page);
-    await margin.page.locator('#closeClaude').click();
+    await margin.page.locator('#closeSettings').click();
     const { document, title } = await place(extension);
     expect(title).toBe('Paper.pdf');
     expect((await extension.use('see_page', { document, page: 1 })).image.data.length).toBeGreaterThan(1000);
@@ -130,6 +136,6 @@ test('the app connects to Claude too, and again after a restart', async () => {
 });
 test('the website has nothing to connect', async ({ page }) => {
   await page.goto('http://127.0.0.1:4273');
-  await page.locator('#helpButton').click();
-  await expect(page.locator('#claudeFromHelp')).toBeHidden();
+  await page.locator('#settingsButton').click();
+  await expect(page.locator('#settingsClaudeTab')).toBeHidden();
 });

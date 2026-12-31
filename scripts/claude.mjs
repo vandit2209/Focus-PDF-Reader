@@ -6,15 +6,23 @@
  *    the PDF carries them out, and what Claude writes can be undone there.
  *  - The page asks for work (a request that waits); it is never called from outside. */
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const TOOLS = ["reading_place", "read_pages", "see_page", "search", "list_marks", "answer_question", "add_note"];
+const TOOL = new URL("../extension/server/index.mjs", import.meta.url);
 const MAX_REQUEST = 1e6;
 const refuse = message => Object.assign(Error(message), { told: true });
 
+/** What a reader pastes into a terminal to connect Claude Code. $HOME is known to the usual
+ *  shells and to PowerShell, so nothing has to be filled in and no user name is shown. */
+export function commandFor(path, { platform = process.platform, home = homedir() } = {}) {
+  const windows = platform === "win32", inside = path.startsWith(home + (windows ? "\\" : "/"));
+  const plain = text => windows ? text.replace(/[`$]/g, "`$&") : text.replace(/[\\"$`]/g, "\\$&");
+  return `claude mcp add --scope user margin -- node "${inside ? `$HOME${plain(path.slice(home.length))}` : plain(path)}"`;
+}
 export function createClaude({ dataDir, wait = 25e3, patience = 60e3 }) {
   const file = join(dataDir, "claude.json"), calls = new Map();
   let server = null, socket = null, key = null, on = false, seen = 0, page = null, working = Promise.resolve();
@@ -24,6 +32,14 @@ export function createClaude({ dataDir, wait = 25e3, patience = 60e3 }) {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     await writeFile(`${file}.tmp`, JSON.stringify(value), { mode: 0o600 });
     await rename(`${file}.tmp`, file);
+  }
+  /** Claude Code starts the extension's program from Margin's folder: the app itself is one
+   *  packed file, and a copy of the project may move. */
+  const program = join(dataDir, "claude-code-link.mjs");
+  async function place() {
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    await writeFile(`${program}.tmp`, await readFile(TOOL), { mode: 0o600 });
+    await rename(`${program}.tmp`, program);
   }
   async function listen() {
     if (server) return;
@@ -115,6 +131,7 @@ export function createClaude({ dataDir, wait = 25e3, patience = 60e3 }) {
   return {
     /** Listens again if the reader had switched it on. */
     start: () => one(async () => {
+      if (await access(program).then(() => true, () => false)) await place().catch(() => {}); // As new as this Margin.
       on = (await readFile(file, "utf8").then(JSON.parse).catch(() => null))?.on === true;
       if (on) await listen().catch(error => { console.error(`Claude connection: ${error.message}`); });
     }),
@@ -123,6 +140,7 @@ export function createClaude({ dataDir, wait = 25e3, patience = 60e3 }) {
       if (action === "status" && req.method === "GET") return json({ on, seen });
       if (req.method !== "POST") return json({ error: "Not found" }, 404);
       const value = await body();
+      if (action === "command") { await one(place); return json({ command: commandFor(program) }); }
       if (action === "switch") {
         await one(async () => {
           if (value.on === true) { await listen(); on = true; }

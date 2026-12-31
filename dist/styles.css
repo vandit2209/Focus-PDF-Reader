@@ -124,13 +124,15 @@ button:hover:not(:disabled) {
   display: inline-grid;
   place-items: center;
 }
-#helpButton {
-  border: 1px solid #d6ded9;
-  border-radius: 50%;
-  width: 25px;
-  height: 25px;
-  min-width: 25px;
-  font-size: 14px;
+#settingsButton svg { display: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.toolbar #settingsButton { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-color: transparent; background: none; }
+.toolbar #settingsButton:hover { background: #eef4ef; }
+.toolbar #settingsButton svg { display: block; }
+.toolbar #settingsButton span { display: none; }
+@media (max-width: 650px) {
+  .topbar #settingsButton { padding: 9px 7px; border-color: transparent; background: none; }
+  .topbar #settingsButton svg { display: block; }
+  .topbar #settingsButton span { display: none; }
 }
 #welcome {
   max-width: 1010px;
@@ -554,7 +556,8 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 #aiAsk { background: #7a54c7; border-color: #7a54c7; color: #fff; }
 .ai-row .compact-select { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 33px; padding: 0 6px; font-size: 12px; color: #4c4264; border-color: #d5cde6; border-radius: 7px; }
 #aiPanel [data-who][hidden] { display: none; }
-#aiAskBox:not([hidden]) ~ #aiSignedOut:not([hidden]) { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e4dcf3; }
+#aiConnect p { margin: 0 0 10px; }
+#aiConnectOpen { padding: 8px 14px; font-size: 12px; font-weight: 600; background: #7a54c7; border-color: #7a54c7; color: #fff; }
 #aiAskBox .ai-row .compact-select { flex-grow: 1; }
 .ai-switch { display: inline-flex; align-items: center; gap: 7px; height: 33px; padding: 0 11px 0 8px; border: 1px solid #e4dcf3; border-radius: 99px; color: #4c4264; white-space: nowrap; cursor: pointer; }
 .ai-switch:has(:checked) { background: #f3edfd; border-color: #c5aaf2; }
@@ -571,10 +574,9 @@ body.resizing-sidebar, body.resizing-sidebar * { cursor: col-resize !important; 
 #aiSavedList .ai-row { margin: 8px 0; justify-content: space-between; overflow-wrap: anywhere; }
 #aiSavedList span { flex: 1; min-width: 0; }
 #aiStorage { color: #884410; }
-#claudeDialog li { margin: 6px 0; font-size: 13px; line-height: 1.5; }
-#claudeDialog a { color: var(--green); }
-#claudeDialog li .button { margin-left: 4px; padding: 6px 12px; font-size: 13px; }
-#claudeDialog ol, #claudeDialog ul { margin: 6px 0; padding-left: 22px; }
+.command { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 8px 8px 12px; background: #f3f6f4; border: 1px solid #d8e2dc; border-radius: 8px; }
+.command code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; font-size: 12px; line-height: 1.5; }
+.command .button { flex: none; padding: 6px 12px; font-size: 13px; }
 #claudeConnect { margin: 10px 0 2px; }
 #claudePanel summary { font-weight: 600; font-size: 13px; color: #5b3fa0; }
 #claudePanel .ai-row { margin-top: 8px; }
@@ -1172,11 +1174,40 @@ dialog p {
   #toast { bottom: 108px; }
 }
 
-/* The guide, where shortcuts are changed. */
-#helpDialog { max-width: 620px; max-height: calc(100dvh - 32px); overflow-y: auto; }
-#helpDialog h2 { margin-bottom: 12px; }
-#helpDialog .shortcut-intro { margin: 0; }
-#shortcutMessage { position: sticky; top: -36px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; margin: 8px 0 0; padding: 6px 10px; border-radius: 7px; background: #fff; color: var(--green); font-weight: 550; line-height: 1.5; }
+/* Settings: the sections at the side, one of them open. */
+#settingsDialog { max-width: 860px; height: min(660px, calc(100dvh - 32px)); padding: 0; overflow: hidden; }
+#settingsDialog[open] { display: flex; }
+.settings-side { flex: none; width: 196px; padding: 24px 12px; background: #f3f6f4; border-right: 1px solid var(--line); overflow-y: auto; }
+#settingsTitle { display: block; padding: 0 12px 14px; font-family: Georgia, serif; font-size: 21px; font-weight: 400; }
+#settingsTabs { display: flex; flex-direction: column; gap: 2px; }
+#settingsTabs [hidden] { display: none; }
+#settingsTabs button { padding: 9px 12px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13.5px; color: #4c6358; white-space: nowrap; }
+#settingsTabs button:hover { background: #e7eeea; }
+#settingsTabs [aria-selected=true] { background: #dfe9e3; color: var(--green); font-weight: 600; }
+#settingsBody { flex: 1; min-width: 0; padding: 28px 32px; overflow-y: auto; overscroll-behavior: contain; }
+#settingsBody > section > h2 { margin: 0 32px 10px 0; font-size: 25px; }
+#settingsBody > section > h3, #updateControls h3 { margin: 22px 0 2px; padding-top: 16px; border-top: 1px solid #edf1ee; font-size: 14px; }
+#settingsBody p { margin: 4px 0 10px; line-height: 1.7; }
+#settingsBody a { color: var(--green); }
+#settingsBody code { font-size: 12px; }
+#settingsBody li { margin: 6px 0; font-size: 13px; line-height: 1.5; }
+#settingsBody li .button { margin-left: 4px; padding: 6px 12px; font-size: 13px; }
+#settingsBody ol, #settingsBody ul { margin: 6px 0; padding-left: 22px; }
+#newsText .rich { font-size: 13.5px; color: #345044; }
+#newsText .rich li::marker { color: #6d8276; }
+#newsText .rich h2 { color: inherit; }
+#newsText .rich h2:not(:first-child) { margin-top: 24px; }
+#newsMessage:empty { display: none; }
+.github-link { display: inline-flex; align-items: center; gap: 9px; margin-top: 6px; font-size: 13px; text-decoration: none; }
+.github-link svg { width: 18px; height: 18px; fill: currentColor; }
+#settingsUpdates .shortcut-tools { margin: 10px 0; }
+#settingsAccounts .ai-account { margin: 8px 0; border: 1px solid #e4dcf3; border-radius: 9px; }
+#settingsAccounts .ai-message { color: #a33d41; }
+#settingsAccounts summary { width: fit-content; cursor: pointer; font-size: 13px; color: #4c6358; }
+#aiPending span { font-size: 13px; }
+.close-dialog { z-index: 2; }
+.text-link { padding: 0; border: 0; background: none; font: inherit; color: #5b3fa0; text-decoration: underline; cursor: pointer; }
+#shortcutMessage { position: sticky; top: -28px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; margin: 8px 0 0; padding: 6px 10px; border-radius: 7px; background: #fff; color: var(--green); font-weight: 550; line-height: 1.5; }
 #shortcutMessage:not(:empty) { background: #e9f0e9; }
 #shortcutMessage .button { padding: 5px 10px; font-size: 12px; background: #fff; }
 .shortcut-group h3 { margin: 16px 0 4px; font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; color: #6d8276; }
@@ -1193,23 +1224,24 @@ dialog p {
 .shortcut-keys .recording { background: var(--green); color: #fff; border-color: var(--green); }
 .shortcut-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 6px; }
 .shortcut-tools .button { padding: 8px 14px; font-size: 13px; }
-@media (max-width: 650px) { #helpDialog { padding: 28px 18px; } #shortcutMessage { top: -28px; } }
+@media (max-width: 650px) {
+  #settingsDialog { height: calc(100dvh - 24px); width: calc(100% - 16px); }
+  #settingsDialog[open] { flex-direction: column; }
+  .settings-side { width: auto; padding: 16px 12px 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  #settingsTitle { padding: 0 8px 10px; }
+  #settingsTabs { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+  #settingsBody { padding: 20px 18px; }
+  #shortcutMessage { top: -20px; }
+}
 
 /* Only in the app: its settings, and news of a new version. */
-#appDialog, #claudeDialog { max-width: 520px; max-height: calc(100dvh - 32px); overflow-y: auto; }
-#appDialog h2, #claudeDialog h2 { margin-bottom: 4px; }
-#appDialog h3, #claudeDialog h3 { margin: 22px 0 2px; padding-top: 16px; border-top: 1px solid #edf1ee; font-size: 14px; }
-#appDialog p, #claudeDialog p { margin: 4px 0 10px; }
-#appDialog .shortcut-tools { margin: 10px 0; }
 #appFolder { overflow-wrap: anywhere; }
-#appFromHelp, #claudeFromHelp { float: right; margin-right: 44px; padding: 6px 12px; font-size: 12px; }
 .app-choice { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .app-choice input { width: 16px; height: 16px; accent-color: var(--green); }
 .app-choice .pill-switch { width: 26px; }
 .button.danger { border-color: #d9a3a3; color: #9c2f2f; }
 .button.danger:hover { background: #fbeeee; }
 .button:disabled { opacity: .6; cursor: default; }
-.toolbar #appButton, #morePanel #appButton { display: none; }
 #updateNotice { position: fixed; z-index: 29; right: 22px; bottom: 58px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: min(460px, calc(100vw - 44px)); padding: 12px 14px 12px 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 8px 30px #18352826; font-size: 13px; }
 #updateNotice[hidden] { display: none; }
 #updateNotice .button { padding: 7px 13px; font-size: 13px; }

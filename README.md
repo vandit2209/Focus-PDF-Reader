@@ -44,8 +44,8 @@ These warnings appear only after a download from a browser. Only download Margin
 
 - **Your marks travel in the PDF.** Highlights, underlines, notes, questions, answers and pictures are saved into the same file as you go. Open that file on the [website](https://vandit2209.github.io/Focus-PDF-Reader/), or send it to someone who has Margin, and they are all there. The website shows the file you give it, so choose it again after changing it in the app. Signed and password-protected PDFs cannot be changed; their marks stay in Margin until you save a copy (signed) or export your notes.
 - **Ask ChatGPT** works as described [below](#ask-chatgpt-optional), with your own account.
-- **Updates.** Margin asks GitHub for the newest version when it starts and twice a day; **App settings** has a button to check and a switch to stop this. Windows and the AppImage update themselves when you agree or quit. So does the Mac app (from version 1.2.1): it downloads the new version (from 1.2.7 on, usually only the parts that changed), checks it against the fingerprint published with it, takes its place when you choose **Restart to update** or quit, and opens your PDFs again. With the Debian package, or if your account may not change the Applications folder, Margin downloads and checks it and opens it for you to install.
-- **Uninstall.** **App settings → Uninstall Margin…** (also in the Margin or Help menu) removes the app, its settings, reading places, shortcuts, ChatGPT sign-in and safety copies. Your PDFs stay where they are, with their marks. Before that it lists any PDF whose marks exist only in Margin. On a Mac the system may keep an empty record of the app's recent files that no app is allowed to delete.
+- **Updates.** Margin asks GitHub for the newest version when it starts and twice a day; **Settings → Updates** has a button to check and a switch to stop this. Windows and the AppImage update themselves when you agree or quit. So does the Mac app (from version 1.2.1): it downloads the new version (from 1.2.7 on, usually only the parts that changed), checks it against the fingerprint published with it, takes its place when you choose **Restart to update** or quit, and opens your PDFs again. With the Debian package, or if your account may not change the Applications folder, Margin downloads and checks it and opens it for you to install.
+- **Uninstall.** **Settings → Uninstall → Uninstall Margin…** (also in the Margin or Help menu) removes the app, its settings, reading places, shortcuts, ChatGPT sign-in and safety copies. Your PDFs stay where they are, with their marks. Before that it lists any PDF whose marks exist only in Margin. On a Mac the system may keep an empty record of the app's recent files that no app is allowed to delete.
 - **Safety.** Pages, PDFs and answers run in Chromium's sandbox without access to your computer or the network, and the app opens no port, except briefly while you sign in to ChatGPT.
 
 The app keeps its own things in a folder named `Margin Desktop`, separate from the local version below: `~/Library/Application Support` on a Mac, `%APPDATA%` on Windows, `~/.config` on Linux.
@@ -101,7 +101,7 @@ Choose red, blue, green, or yellow before or during a preview. The pale blue rea
 
 ### Your own shortcuts
 
-The **?** button (or the **?** key) lists every shortcut. Click one and press the new keys: a single key or a combination with Control, Option / Alt, Shift or Command. An action can have several, and more actions start without one, such as the highlight colours, zoom, sidebar, layout, next question and **Ask AI**. A combination that is already used is only taken over after you confirm. Tooltips and hints follow your choices. The local version keeps them in Margin's folder (`shortcuts.json`), so every browser on the computer shares them. The website can only keep them in the browser, which may forget them (Safari can, after 7 days of use without visiting the site). **Export keys** and **Import keys** move them to another browser or computer; Command and Control are swapped between Apple and other keyboards. Escape, Tab, copy and paste, and keys the browser keeps for itself (such as Command + W) cannot be assigned.
+**Settings → Shortcuts** (or the **?** key) lists every shortcut. Click one and press the new keys: a single key or a combination with Control, Option / Alt, Shift or Command. An action can have several, and more actions start without one, such as the highlight colours, zoom, sidebar, layout, next question and **Ask AI**. A combination that is already used is only taken over after you confirm. Tooltips and hints follow your choices. The local version keeps them in Margin's folder (`shortcuts.json`), so every browser on the computer shares them. The website can only keep them in the browser, which may forget them (Safari can, after 7 days of use without visiting the site). **Export keys** and **Import keys** move them to another browser or computer; Command and Control are swapped between Apple and other keyboards. Escape, Tab, copy and paste, and keys the browser keeps for itself (such as Command + W) cannot be assigned.
 
 ## Storage and PDF fidelity
 
@@ -121,7 +121,7 @@ Margin's local server (`npm start`) gives the page access to real files, so noth
 
 ![A question attached to a sentence, with Claude selected in Ask AI and the answer alongside the page](docs/screenshots/ask-ai.png)
 
-With [Claude Code](https://claude.com/claude-code) installed and signed in, the model menu of the question panel lists Claude's models, with their versions, beside those of ChatGPT, and **Ask AI** sends your question to the one you pick. Some versions, such as Opus 5.5, appear only after you update Claude Code (`claude update`). Models that need paid usage credits are left out. The answer appears there as it is written; **Stop** keeps what has arrived. Choose the model, the effort, the pages, and whether a picture of the marked page goes along.
+With [Claude Code](https://claude.com/claude-code) installed and signed in, the model menu of the question panel lists Claude's models, with their versions, beside those of ChatGPT, and **Ask AI** sends your question to the one you pick. Some versions, such as Opus 5.5, appear only after you update Claude Code (`claude update`). Models that need paid usage credits are left out. **Settings → Accounts** shows whether Claude Code is signed in, and can switch Claude off in Margin. The answer appears there as it is written; **Stop** keeps what has arrived. Choose the model, the effort, the pages, and whether a picture of the marked page goes along.
 
 - **How it works:** Margin starts the Claude Code on your computer for each question. It uses your own sign-in there, which Margin never sees, and counts towards your Claude plan.
 - **What it may do:** only answer. It is started without tools, extensions, your saved instructions or a saved session, so nothing in a PDF can make it open files or run commands.
@@ -129,7 +129,7 @@ With [Claude Code](https://claude.com/claude-code) installed and signed in, the 
 
 ## Connect the Claude app (optional)
 
-Chat in the Claude app on your computer about the PDF that is open in Margin, with your own Claude account. In Margin, choose **?** → **Connect Claude**, switch it on, save the extension and double-click it. Then ask Claude, for example, *explain the sentence I am on in Margin* or *answer my open questions in Margin*.
+Chat in the Claude app on your computer about the PDF that is open in Margin, with your own Claude account. In Margin, choose **Settings** → **Connect Claude**, switch it on, save the extension and double-click it. Then ask Claude, for example, *explain the sentence I am on in Margin* or *answer my open questions in Margin*.
 
 ![Connect Claude showing the reading permission switch and extension installation steps](docs/screenshots/connect-claude.png)
 
@@ -137,7 +137,7 @@ Chat in the Claude app on your computer about the PDF that is open in Margin, wi
 - **What Claude can write:** answers, added below what is there, and notes. **Undo** takes them back. It cannot delete or change anything of yours.
 - **How it is connected:** nothing listens on the network. While the switch is on, Margin opens a socket file (a named pipe on Windows) and a random key that only programs under your user account can read. Switching it off removes them.
 - **With several windows**, Claude means the one you used last. In the app and the local version the switch is separate.
-- **With Claude Code** instead of the Claude app: `claude mcp add margin -- node "<this folder>/extension/server/index.mjs"`.
+- **With Claude Code** instead of the Claude app: copy the command shown under **Settings → Connect Claude**, run it once in a terminal (PowerShell on Windows), and start Claude Code anew. It needs [Node.js](https://nodejs.org). The window shows the right path for your system, so there is nothing to fill in; on a Mac with the app it is `claude mcp add --scope user margin -- node "$HOME/Library/Application Support/Margin Desktop/claude-code-link.mjs"`. The command starts a small program that Margin puts into its own folder and keeps up to date; `claude mcp remove margin -s user` disconnects it.
 - Removing Margin does not remove the extension from Claude; do that in Claude's settings.
 
 It is not available on the published website, which has no local server.
@@ -154,7 +154,7 @@ This works on the website, local server and desktop. Margin keeps the prompt out
 
 ## Ask ChatGPT (optional)
 
-With the local server running, the question panel offers **Continue with ChatGPT**. It uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source, locally run apps (a preview), so answers count toward your own ChatGPT plan and no API key is needed. **Ask ChatGPT** adds its answer below anything already written; **Stop** keeps what has arrived.
+With the local server running, **Settings → Accounts** offers **Continue with ChatGPT**; **Sign in** in the question panel opens it. It uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source, locally run apps (a preview), so answers count toward your own ChatGPT plan and no API key is needed. **Ask ChatGPT** adds its answer below anything already written; **Stop** keeps what has arrived.
 
 Answers, yours or ChatGPT's, are shown formatted: headings, tables, LaTeX maths, highlighted code, Mermaid diagrams, SVG drawings, pictures and small interactive demos. **Edit** shows the text behind them, which is what the PDF stores, so other apps show that text. Answers are treated as untrusted: HTML is shown as text, web images become links, and a demo runs only when you press **Run**, in a sandboxed frame without network access.
 
@@ -194,7 +194,7 @@ Study mode is in **beta**: it works, but may still change, and its explanations 
 
 ## Versions
 
-The version is shown beside the logo and matches the [GitHub releases](https://github.com/vandit2209/Focus-PDF-Reader/releases). For a new one, change `version` in `package.json` (`npm version --no-git-tag-version 1.1.0`) and both labels in `dist/index.html`; a unit test, which also runs before each deploy, checks that they agree. After it is merged, push a tag of the same name (`git tag v1.2 && git push origin v1.2`): GitHub then builds the app for each system, installs, tries and removes it there, and puts the installers into a draft release. Add notes and publish the draft; from then on Margin offers it as an update.
+The version is shown beside the logo and matches the [GitHub releases](https://github.com/vandit2209/Focus-PDF-Reader/releases). For a new one, change `version` in `package.json` (`npm version --no-git-tag-version 1.1.0`) and both labels in `dist/index.html`; a unit test, which also runs before each deploy, checks that they agree. Describe it at the top of `dist/whats-new.md`, which Margin shows under **Settings → Updates**. After it is merged, push a tag of the same name (`git tag v1.2 && git push origin v1.2`): GitHub then builds the app for each system, installs, tries and removes it there, and puts the installers into a draft release. Add notes and publish the draft; from then on Margin offers it as an update.
 
 ## As a website
 
@@ -237,6 +237,7 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `dist/page-window.js`: bounded cache neighborhoods and document-position ordering.
 - `dist/book-turn.js`: curved paper mesh, PDF/annotation textures, soft shadows, software fallback, and drag/settle lifecycle.
 - `dist/paper-curl.js`: length-preserving paper bend and projection math.
+- `dist/settings.js`, `dist/whats-new.js`: the Settings window and its sections, and the notes on each version.
 - `dist/shortcuts.js`: Every keyboard shortcut, its usual keys, and the screen for changing them.
 - `dist/reading.js`: sentence grouping, range expansion, and keyboard navigation.
 - `scripts/claude-code.mjs`: **Ask Claude** inside Margin: starts the reader's Claude Code and passes its answer on.

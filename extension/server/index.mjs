@@ -4,15 +4,18 @@
 import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 
 const VERSION = "1.0.0", PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const home = homedir(), { platform, env } = process;
-/** Where the app and the local version keep their things. */
+/** Where the app and the local version keep their things. The copy made for Claude Code lies in such a folder. */
 const folders = env.MARGIN_DATA ? [env.MARGIN_DATA] : platform === "darwin"
   ? ["Margin Desktop", "Margin"].map(name => join(home, "Library/Application Support", name))
   : [join(platform === "win32" ? env.APPDATA || join(home, "AppData/Roaming") : env.XDG_CONFIG_HOME || join(home, ".config"), "Margin Desktop"), join(home, ".margin")];
+const beside = dirname(fileURLToPath(import.meta.url));
+if (!env.MARGIN_DATA && !folders.includes(beside)) folders.push(beside);
 
 const document = { type: "string", description: "The document id that reading_place gave" };
 const page = { type: "integer", minimum: 1 };

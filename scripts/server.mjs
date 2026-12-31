@@ -9,6 +9,7 @@ const mime = {
   ".pdf": "application/pdf",
   ".wasm": "application/wasm",
   ".json": "application/json",
+  ".md": "text/markdown",
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".svg": "image/svg+xml",

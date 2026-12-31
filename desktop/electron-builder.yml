@@ -16,6 +16,7 @@ files:
   - scripts/library.mjs
   - scripts/chatgpt.mjs
   - scripts/claude.mjs
+  - extension/server/index.mjs
   - scripts/claude-code.mjs
   - scripts/credentials.mjs
   - scripts/pictures.mjs
