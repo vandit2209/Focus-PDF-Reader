@@ -446,49 +446,42 @@ test('an answer that hangs on in a closed paper does not block the next one', ({
   await expect(page.locator('.study-turn')).toHaveCount(0);
   expect(errors).toEqual([]);
 }));
-test('no order of clicks breaks Study mode', ({ page, context }) => studying({ page, context }, async ({ dataDir, fake, errors, reply, openPaper }) => {
-  test.setTimeout(120e3);
+// The same clicks each time: a failure can be repeated with its seed.
+for (const seed of (process.env.STUDY_SEEDS || '1,2,3,4,5,6').split(',').map(Number)) test(`no order of clicks breaks Study mode (${seed})`, ({ page, context }) => studying({ page, context }, async ({ dataDir, fake, errors, reply, openPaper }) => {
   reply.block = { topics: [{ label: 'One', quote: '' }, { label: 'Two', quote: '' }], predict: { question: 'What if?', answer: 'So.' } };
   await signIn({ page, context, fake, openPaper });
   await page.locator('#studyIRead').click();
   await expect(page.locator('.study-turn')).toHaveCount(1);
   await later(dataDir, 5);
-  const [name] = await readdir(join(dataDir, 'study')), start = await readFile(join(dataDir, 'study', name), 'utf8');
-  // The same clicks each time: a failure can be repeated with its seed.
-  for (const seed of (process.env.STUDY_SEEDS || '1,2,3,4,5,6').split(',').map(Number)) {
-    // Each round comes back after a break to a paper with one question.
-    await page.evaluate(() => { for (const key of ['margin:study-help', 'margin:study-adapt', 'margin:study-skill']) localStorage.removeItem(key); });
-    await page.goto('about:blank');
-    await writeFile(join(dataDir, 'study', name), start);
-    await openPaper();
-    await page.locator('#studyButton').click();
-    await expect(page.locator('#studyRecap')).toBeVisible();
-    const done = await page.evaluate(async seed => {
-      const next = () => (seed = seed * 48271 % 2147483647) / 2147483647, done = [];
-      for (let i = 0; i < 60; i++) {
-        const open = document.querySelector('dialog[open]') ?? document.querySelector('#studyPanel');
-        const all = [...open.querySelectorAll('button, input[type=checkbox], input[type=range]')].filter(b => !b.disabled && b.checkVisibility() && !['studyClose'].includes(b.id));
-        if (!all.length) break;
-        // What changes the conversation is chosen more often than its many small buttons.
-        const main = all.filter(b => /^(Remove|Undo|Previous version|Explain)$/.test(b.textContent)), from = main.length && next() < .25 ? main : all;
-        const one = from[Math.floor(next() * from.length)];
-        for (const box of open.querySelectorAll('textarea')) if (box.checkVisibility() && next() < .3) box.value = 'Some words';
-        done.push(one.id || one.textContent.slice(0, 30));
-        if (one.type === 'range') { one.value = 60; one.dispatchEvent(new Event('change')); } else one.click();
-        await new Promise(r => setTimeout(r, next() < .5 ? 0 : 60));
-      }
-      return done;
-    }, seed);
-    expect(errors, `seed ${seed}, after: ${done.slice(-8).join(' → ')}`).toEqual([]);
-    await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); });
-    // Still alive: it can go to another passage, and come to rest.
-    if (await page.locator('#studyStop').isVisible()) await page.locator('#studyStop').click({ timeout: 2000 }).catch(() => {});
-    await expect(page.locator('#studyDraftBox')).toBeHidden();
-    await tab(page, 'Read');
-    const where = await page.locator('#studyWhere').textContent();
-    await page.locator(await page.locator('#studyNextPassage').isEnabled() ? '#studyNextPassage' : '#studyPrevious').click();
-    await expect(page.locator('#studyWhere')).not.toHaveText(where);
-  }
+  // Back after a break, to a paper with one question.
+  await openPaper();
+  await page.locator('#studyButton').click();
+  await expect(page.locator('#studyRecap')).toBeVisible();
+  const done = await page.evaluate(async seed => {
+    const next = () => (seed = seed * 48271 % 2147483647) / 2147483647, done = [];
+    for (let i = 0; i < 60; i++) {
+      const open = document.querySelector('dialog[open]') ?? document.querySelector('#studyPanel');
+      const all = [...open.querySelectorAll('button, input[type=checkbox], input[type=range]')].filter(b => !b.disabled && b.checkVisibility() && !['studyClose'].includes(b.id));
+      if (!all.length) break;
+      // What changes the conversation is chosen more often than its many small buttons.
+      const main = all.filter(b => /^(Remove|Undo|Previous version|Explain)$/.test(b.textContent)), from = main.length && next() < .25 ? main : all;
+      const one = from[Math.floor(next() * from.length)];
+      for (const box of open.querySelectorAll('textarea')) if (box.checkVisibility() && next() < .3) box.value = 'Some words';
+      done.push(one.id || one.textContent.slice(0, 30));
+      if (one.type === 'range') { one.value = 60; one.dispatchEvent(new Event('change')); } else one.click();
+      await new Promise(r => setTimeout(r, next() < .5 ? 0 : 60));
+    }
+    return done;
+  }, seed);
+  expect(errors, `seed ${seed}, after: ${done.slice(-8).join(' → ')}`).toEqual([]);
+  await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); });
+  // Still alive: it can go to another passage, and come to rest.
+  if (await page.locator('#studyStop').isVisible()) await page.locator('#studyStop').click({ timeout: 2000 }).catch(() => {});
+  await expect(page.locator('#studyDraftBox')).toBeHidden();
+  await tab(page, 'Read');
+  const where = await page.locator('#studyWhere').textContent();
+  await page.locator(await page.locator('#studyNextPassage').isEnabled() ? '#studyNextPassage' : '#studyPrevious').click();
+  await expect(page.locator('#studyWhere')).not.toHaveText(where);
 }));
 test('the website has no Study mode', async ({ page }) => {
   await page.goto('http://127.0.0.1:4273');

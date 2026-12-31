@@ -6,6 +6,29 @@ import { createLibrary } from '../scripts/library.mjs';
 import { createServer } from '../scripts/server.mjs';
 import { createChatGPT } from '../scripts/chatgpt.mjs';
 import { fakeOpenAI, found, png } from './fake-openai.mjs';
+test('a sign-in that is over before Margin looks is welcomed too', async ({ page, context }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'margin-gpt-fast-')), root = resolve('dist'), fake = fakeOpenAI();
+  let library, over = null;
+  const server = createServer({ root, library: { handle: (...args) => library.handle(...args) } });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  library = createLibrary({ dataDir, port, root, find: async () => [], picker: null, chatgpt: createChatGPT({ dataDir, fetch: fake.fetch }) });
+  try {
+    await context.route('https://auth.openai.com/**', route => route.fulfill({ status: 302, headers: { location: fake.approve(route.request().url()) } }));
+    await page.route('**/api/chatgpt/status', async route => { await over; await route.continue(); });
+    await page.goto(`http://127.0.0.1:${port}`);
+    await page.locator('#settingsButton').click();
+    await page.locator('#settingsAccountsTab').click();
+    const popup = context.waitForEvent('page');
+    over = popup.then(tab => expect(tab.locator('body')).toContainText('You are signed in'));
+    await page.getByRole('button', { name: 'Continue with ChatGPT' }).click();
+    await expect(page.locator('#aiWelcome')).toBeVisible();
+  } finally {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
 test('sign in, ask about a sentence, stop, and sign out', async ({ page, context }) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'margin-gpt-e2e-')), root = resolve('dist'), fake = fakeOpenAI();
   let library;

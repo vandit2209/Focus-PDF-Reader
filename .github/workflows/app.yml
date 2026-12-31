@@ -1,5 +1,7 @@
-# Builds the app on each system, installs it there, tries it, removes it and looks for
-# leftovers. A version tag also puts the installers into a draft release on GitHub.
+# Tests everything, builds the app on each system, installs it there, tries it, removes it and
+# looks for leftovers. All of that runs side by side. A version tag also puts the installers into
+# a draft release, which is complete, and called by its version, only when every check has passed.
+# Started by hand, it does the same with a draft that is deleted at the end.
 name: Build the app
 
 on:
@@ -14,6 +16,9 @@ concurrency:
   group: app-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || format('rehearsal-{0}', github.run_id) }}
+
 # Every step from elsewhere is locked to an exact, unchangeable version.
 jobs:
   build:
@@ -26,8 +31,9 @@ jobs:
           - { name: mac, os: macos-26 }
           - { name: windows, os: windows-latest }
           - { name: linux, os: ubuntu-latest }
+    name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -36,31 +42,27 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
       - name: The tag and the app agree on the version
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref_type == 'tag'
         shell: bash
         run: node -e 'import("./desktop/updates.mjs").then(({ cleanVersion }) => { const own = require("./package.json").version; if (cleanVersion(process.env.GITHUB_REF_NAME) !== own) throw Error(`${process.env.GITHUB_REF_NAME} is not ${own}`); })'
-      - run: node --test tests/desktop.test.mjs tests/library.test.mjs tests/chatgpt.test.mjs
 
-      - name: Build, install and try (Mac)
+      - name: Build (Mac)
         if: matrix.name == 'mac'
-        run: |
-          npm run app:build -- --mac
-          hdiutil attach -nobrowse -mountpoint /tmp/margin release/*.dmg
-          cp -R /tmp/margin/Margin.app /Applications/
-          node desktop/pieces.mjs /tmp/margin/Margin.app "$(node -p 'require("./package.json").version')" "$(echo release/*.dmg | sed 's/\.dmg$//')"
-          hdiutil detach /tmp/margin
-          node tests/packaged-update.mjs release # From the version people have now.
-          codesign --verify --deep --strict /Applications/Margin.app
-          node tests/packaged.mjs /Applications/Margin.app/Contents/MacOS/Margin "$RUNNER_TEMP/docs"
-          node tests/packaged-uninstall.mjs /Applications/Margin.app/Contents/MacOS/Margin "$RUNNER_TEMP/docs"
-      - name: Build, install and try (Windows)
+        run: scripts/build-mac.sh
+      - name: Install and try (Mac)
+        if: matrix.name == 'mac'
+        run: tests/packaged-mac.sh "$RUNNER_TEMP/docs"
+      - name: Build (Windows)
+        if: matrix.name == 'windows'
+        env:
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: 5
+        run: npm run app:build -- --win
+      - name: Install and try (Windows)
         if: matrix.name == 'windows'
         shell: pwsh
         run: |
-          npm run app:build -- --win
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Start-Process -Wait -FilePath (Get-Item release/*-windows.exe).FullName -ArgumentList '/S'
           $program = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Margin.exe | Select-Object -First 1).FullName
           Write-Host "installed: $program"
@@ -68,10 +70,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/packaged-uninstall.mjs $program "$env:RUNNER_TEMP\docs"
           exit $LASTEXITCODE
-      - name: Build, install and try (Linux)
+      - name: Build (Linux)
+        if: matrix.name == 'linux'
+        run: npm run app:build -- --linux
+      - name: Install and try (Linux)
         if: matrix.name == 'linux'
         run: |
-          npm run app:build -- --linux
           sudo apt-get update -q && sudo apt-get install -y -q ./release/*-linux.deb
           xvfb-run -a node tests/packaged.mjs "$(command -v margin-pdf-reader | xargs readlink -f)" "$RUNNER_TEMP/docs"
           node tests/packaged-uninstall.mjs /opt/Margin/margin-pdf-reader "$RUNNER_TEMP/docs"
@@ -80,18 +84,20 @@ jobs:
         with:
           name: ${{ matrix.name }}
           if-no-files-found: error
+          compression-level: 0 # They are compressed already.
           path: |
             release/Margin-*
             release/latest*.yml
 
-  # Every test, in three parts side by side. Without them there is no release.
+  # Every browser test, in parts.
   test:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
-    runs-on: macos-26
-    timeout-minutes: 30
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    name: test (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -100,36 +106,110 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - if: matrix.part == 1
-        run: npm test
-      - name: Fetch the paper the tests read, which is not ours to publish
+      - &paper
+        name: Fetch the paper the tests read, which is not ours to publish
         run: |
           curl -sfL --retry 5 --retry-all-errors -o tests/math-paper.pdf https://arxiv.org/pdf/1706.03762v7
           echo "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697  tests/math-paper.pdf" | shasum -a 256 -c
-      - run: npx playwright install chromium
-      - run: npx playwright test --shard=${{ matrix.part }}/3 --retries=2 --reporter=line
+      - run: npm ci --no-audit --no-fund
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: 1 }
+      # Nothing is tried twice: a test that fails now and then has found something.
+      - run: npx playwright test --shard=${{ matrix.part }}/8 --reporter=line
+
+  # The app's own tests, and the unit tests on each system.
+  test-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac, os: macos-26 }
+          - { name: windows, os: windows-latest }
+          - { name: linux, os: ubuntu-latest }
+    name: test app (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - if: matrix.name == 'mac'
+        run: npm test
+      - if: matrix.name != 'mac'
+        run: node --test tests/desktop.test.mjs tests/library.test.mjs tests/chatgpt.test.mjs
+      - if: matrix.name == 'mac'
+        run: npx playwright test app.spec update.spec --reporter=line
+
+  # Into a draft nobody else sees, while the tests may still be running.
+  upload:
+    needs: build
+    strategy:
+      matrix:
+        name: [mac, windows, linux]
+    name: upload (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: ${{ matrix.name }}
+          path: files
+      - run: |
+          (cd files && for f in $(ls | grep -E '\.(dmg|index|pieces|deb|exe|AppImage)$'); do jq -n --arg name "$f" --argjson size "$(stat -c %s "$f")" --arg digest "sha256:$(sha256sum "$f" | cut -d ' ' -f 1)" '{$name, $size, $digest}'; done) > list-${{ matrix.name }}.json
+          for i in $(seq 30); do gh release view "$RELEASE" >/dev/null 2>&1 && break; sleep 2; done
+          gh release upload "$RELEASE" files/* --clobber
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: list-${{ matrix.name }}
+          path: list-${{ matrix.name }}.json
+
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh release view "$RELEASE" >/dev/null 2>&1 || gh release create "$RELEASE" --draft --title "NOT CHECKED $RELEASE" --notes "Do not publish: the checks have not finished, or one failed."
 
   release:
-    needs: [build, test]
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build, test, test-app, upload, draft]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: list-*
+          merge-multiple: true
+      - name: Every check has passed, so complete the draft
+        run: |
+          # What Margin reads to find and check a new version; see desktop/updates.mjs.
+          cat list-*.json | jq -s '{assets: .}' > latest.json
+          jq -e '.assets | length == 6' latest.json
+          gh release upload "$RELEASE" latest.json --clobber
+          gh release edit "$RELEASE" --draft --title "Margin ${RELEASE#v}" --notes "Draft: installers are attached."
+          gh release view "$RELEASE" --json assets,isDraft | jq -e '.isDraft and (.assets | length == 10)'
+  tidy:
+    needs: [release]
+    if: always() && github.ref_type != 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
-        with:
-          path: files
-          merge-multiple: true
-      - name: Put the installers into a draft release
+      - run: gh release delete "$RELEASE" --yes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          ls -la files
-          # What Margin reads to find and check a new version; see desktop/updates.mjs.
-          (cd files && for f in *.dmg *.index *.pieces *.deb *.exe *.AppImage; do jq -n --arg name "$f" --argjson size "$(stat -c %s "$f")" --arg digest "sha256:$(sha256sum "$f" | cut -d ' ' -f 1)" '{$name, $size, $digest}'; done) | jq -s '{assets: .}' > latest.json
-          jq -e '.assets | length == 6' latest.json
-          mv latest.json files/
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Margin ${GITHUB_REF_NAME#v}" --notes "Draft: installers are attached."
-          gh release upload "$GITHUB_REF_NAME" files/* --clobber

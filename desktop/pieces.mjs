@@ -44,7 +44,13 @@ async function* piecesOf(path) {
 /** Writes the two files of a release. */
 export async function makePieces(app, version, target) {
   const pieces = [], known = new Map(), entries = [], out = await files.open(`${target}.pieces`, "w");
-  let offset = 0;
+  const waiting = [];
+  let offset = 0, written = 0;
+  async function flush(count) {
+    const packed = await Promise.all(waiting.splice(0, count));
+    await out.write(Buffer.concat(packed));
+    for (const { length } of packed) { pieces[written++].splice(1, 2, offset, length); offset += length; }
+  }
   try {
     for (const entry of await walk(app)) {
       if (entry.to === undefined && !entry.folder) {
@@ -53,16 +59,17 @@ export async function makePieces(app, version, target) {
         for await (const { bytes } of piecesOf(join(app, entry.path))) {
           const hash = hashOf(bytes);
           if (!known.has(hash)) {
-            const packed = await pack(bytes, { level: 9 });
-            await out.write(packed);
-            known.set(hash, pieces.push([hash, offset, packed.length]) - 1);
-            offset += packed.length;
+            known.set(hash, pieces.push([hash, 0, 0]) - 1);
+            // Several are compressed at once; they are written in their order.
+            waiting.push(pack(bytes, { level: 6 }));
+            if (waiting.length >= 64) await flush(32);
           }
           entry.pieces.push(known.get(hash));
         }
       }
       entries.push(entry);
     }
+    if (waiting.length) await flush(waiting.length);
   } finally { await out.close(); }
   await files.writeFile(`${target}.index`, gzipSync(JSON.stringify({ format: 1, version, pieces, entries }), { level: 9 }));
   return { size: offset, pieces: pieces.length };
