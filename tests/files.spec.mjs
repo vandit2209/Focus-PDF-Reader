@@ -34,7 +34,8 @@ const test = base.extend({
       const doc = await PDFDocument.load(await readFile(disk.path(name)), { updateMetadata: false });
       return doc.getPages().flatMap(page => { const a = page.node.lookup(PDFName.Annots); return a ? a.asArray().map(r => doc.context.lookup(r).lookup(PDFName.of('Subtype')).decodeText()) : []; });
     };
-    disk.eventually = (name, kinds) => expect.poll(() => disk.annotations(name).then(a => a.sort()), { timeout: 12000 }).toEqual(kinds);
+    // A slow save makes the next one wait up to 20 seconds; see scheduleAutosave.
+    disk.eventually = (name, kinds) => expect.poll(() => disk.annotations(name).then(a => a.sort()), { timeout: 25000 }).toEqual(kinds);
     disk.open = async (page, path) => {
       if (page.url() === 'about:blank') await page.goto(disk.url);
       disk.picks.push(path);

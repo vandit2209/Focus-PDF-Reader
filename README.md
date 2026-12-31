@@ -194,7 +194,7 @@ Study mode is in **beta**: it works, but may still change, and its explanations 
 
 ## Versions
 
-The version is shown beside the logo and matches the [GitHub releases](https://github.com/vandit2209/Focus-PDF-Reader/releases). For a new one, change `version` in `package.json` (`npm version --no-git-tag-version 1.1.0`) and both labels in `dist/index.html`; a unit test, which also runs before each deploy, checks that they agree. Describe it at the top of `dist/whats-new.md`, which Margin shows under **Settings → Updates**. After it is merged, push a tag of the same name (`git tag v1.2 && git push origin v1.2`): GitHub then builds the app for each system, installs, tries and removes it there, and puts the installers into a draft release. Add notes and publish the draft; from then on Margin offers it as an update.
+The version is shown beside the logo and matches the [GitHub releases](https://github.com/vandit2209/Focus-PDF-Reader/releases). For a new one, change `version` in `package.json` (`npm version --no-git-tag-version 1.1.0`) and both labels in `dist/index.html`; a unit test, which also runs before each deploy, checks that they agree. Describe it at the top of `dist/whats-new.md`, which Margin shows under **Settings → Updates**. After it is merged, push a tag of the same name (`git tag v1.2 && git push origin v1.2`): GitHub then runs every test, builds the app for each system, installs, tries and removes it there, updates the last published Mac app to the new one to see that the download stays small, and only then puts the installers into a draft release. Add notes and publish the draft; from then on Margin offers it as an update.
 
 ## As a website
 

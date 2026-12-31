@@ -309,7 +309,9 @@ test('full screen keeps every control and is left by button or key', async ({ pa
 
 test('the top bar stays on one row from small to large windows', async ({ page }) => {
   await open(page);
-  for (const width of [1000, 1050, 1060, 1200, 1300, 1380, 1381, 1440]) {
+  // Room for longer version numbers too: a wider digit alone once made a second row.
+  await page.evaluate(() => { for (const label of document.querySelectorAll('.app-version')) label.textContent = 'v20.20.20'; });
+  for (const width of [1000, 1050, 1060, 1200, 1300, 1380, 1381, 1440, 1480, 1481, 1520]) {
     await page.setViewportSize({ width, height: 850 });
     // The save button at its widest.
     await page.evaluate(() => { document.getElementById('saveLabel').textContent = 'Saving…'; document.getElementById('unsavedDot').hidden = false; });

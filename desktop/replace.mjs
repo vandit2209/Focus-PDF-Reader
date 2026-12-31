@@ -80,6 +80,18 @@ export async function createReplacer({ program, id, folder }) {
       catch (error) { renameSync(previous, app); throw error; }
       prepared = false;
     },
+    /** Puts the checked new app where the reader can drag it from, beside a link to the folder
+     *  the old one is in, as on a disk image. @returns that folder */
+    async present(version) {
+      if (!prepared) throw Error("Nothing is prepared");
+      const place = join(folder, `Margin ${version}`);
+      await files.rm(place, { recursive: true, force: true });
+      await mkdir(place, { recursive: true, mode: 0o700 });
+      await files.symlink(dirname(app), join(place, basename(dirname(app))));
+      await files.rename(next, join(place, basename(app)));
+      prepared = false;
+      return place;
+    },
     /** Margin must quit right after. */
     finish({ reopen, pid = process.pid }) {
       spawn("/bin/sh", ["-c", FINISH, "margin-update", String(pid), app, folder, reopen ? "yes" : "no"],

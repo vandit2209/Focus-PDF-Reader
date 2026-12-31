@@ -1,6 +1,7 @@
 import { app } from './desktop.js';
 import { drawPage } from './page-image.js';
 import { placePictures, renderRich } from './rich-text.js';
+import { stoppable } from './stoppable.js';
 
 /** Asking ChatGPT or Claude in the question panel. The ChatGPT sign-in and tokens live in the local server
  * (scripts/chatgpt.mjs); without it, as on the website, this stays hidden. */
@@ -185,7 +186,7 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     } finally { canvas.width = canvas.height = 0; }
   }
   /** Sends a request to the service whose model it names. */
-  const send = (action, { model, ...request }, handlers) => isClaude(model) ? claudeService[action]({ ...request, model: model.slice(7) }, handlers) : service[action]({ ...request, model }, handlers);
+  const send = (action, { model, ...request }, handlers) => stoppable(isClaude(model) ? claudeService[action]({ ...request, model: model.slice(7) }, handlers) : service[action]({ ...request, model }, handlers), handlers.signal);
   const draft = $('aiDraft');
   async function askNow() {
     if (running) return stop();
@@ -212,7 +213,7 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
       // A picture costs more than a page of text, so Claude gets only those of the marked page and of pages without text.
       if ($('aiImages').checked) await addImages(who === 'claude' ? request.pages.filter(page => page.number === request.page || !page.text.trim()) : request.pages, run.controller.signal);
       if (!run.controller.signal.aborted) tokens = await send('ask', request, { signal: run.controller.signal, onText(text) {
-        if (run.discard) return;
+        if (run.controller.signal.aborted) return;
         run.text += text;
         paint();
       }, onPicture({ data, type, ...info }) {

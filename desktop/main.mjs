@@ -7,7 +7,7 @@
  *  - Pages cannot leave margin://app/ or contact any site; links open in the browser. */
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createChatGPT } from "../scripts/chatgpt.mjs";
@@ -207,14 +207,26 @@ handle("margin:uninstall", () => uninstall());
 
 // ---- New versions
 let updates = null, replacer = null;
+/** Why an update did not go as it should, kept in Margin's folder: the last 100 lines.
+ *  Written at once, because Margin may be quitting. */
+function note(text) {
+  console.error(text);
+  if (removing) return;
+  const file = join(dataDir, "updates.log");
+  try {
+    const before = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).slice(-99) : [];
+    writeFileSync(file, [...before, `${new Date().toISOString()} ${app.getVersion()} ${String(text).slice(0, 500)}`, ""].join("\n"), { mode: 0o600 });
+  } catch { /* Only a help for finding faults. */ }
+}
 async function prepareUpdates() {
   const tell = state => { for (const { win, ready } of pages.values()) if (ready && !win.isDestroyed()) win.webContents.send("margin:updates", state); };
   // The Debian package is installed by hand; see updates.mjs.
   const own = app.isPackaged && (isWindows || Boolean(process.env.APPIMAGE)), folder = join(dataDir, "updates");
-  if (isMac && app.isPackaged) replacer = await createReplacer({ program: process.execPath, id: ID, folder }).catch(() => null);
+  if (isMac && app.isPackaged) replacer = await createReplacer({ program: process.execPath, id: ID, folder }).catch(error => { note(`Looking at the installed app: ${error.message}`); return null; });
   updates = createUpdates({
     current: app.getVersion(), folder, tell, replacer, auto: settings.autoUpdate !== false, keepAuto: on => keepSettings({ autoUpdate: on }),
     ending: isMac ? "-mac.dmg" : isWindows ? "-windows.exe" : "-linux.deb",
+    note,
     updater: own ? (await import("electron-updater")).default.autoUpdater : null,
   });
 }
@@ -234,10 +246,12 @@ async function updateAction(action) {
   await Promise.all([...pages.values()].map(leave));
   if (replacer && updates.state.own) {
     try { replacer.swap(); }
-    catch {
-      updates.handOver();
-      void dialog.showMessageBox(...over(), { type: "warning", message: "macOS did not let Margin replace itself.", detail: "Nothing has changed. In Settings → Updates, choose Download or Install to open the new version, then drag it onto Applications." });
-      return;
+    catch (error) {
+      await updates.handOver(error.message);
+      const here = updates.state.phase === "ready";
+      const { response: later } = await dialog.showMessageBox(...over(), { type: "warning", message: "macOS did not let Margin replace itself.", buttons: here ? ["Close Margin and show it", "Later"] : ["OK"], defaultId: 0, cancelId: here ? 1 : 0,
+        detail: here ? `Margin ${version} is already downloaded. Drag it onto the folder beside it and choose Replace.\n\nTo let Margin do this itself next time, allow it in System Settings → Privacy & Security → App Management.` : "Nothing has changed. You can download the new version in Settings → Updates." });
+      if (!here || later) return;
     }
   }
   if (updates.state.own) await keepSettings({ reopen }).catch(() => {});
@@ -253,7 +267,7 @@ async function updateAction(action) {
 /** A new version that is ready takes the old one's place when Margin quits, as on Windows. */
 function replaceOnQuit() {
   if (!replacer || removing || updates.state.phase !== "ready" || !updates.state.own) return;
-  try { replacer.swap(); } catch { return; } // The old version stays; it will try again.
+  try { replacer.swap(); } catch (error) { note(`Replacing while quitting: ${error.message}`); return; } // The old version stays; it will try again.
   replacer.finish({ reopen: false });
 }
 

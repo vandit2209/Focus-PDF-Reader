@@ -157,11 +157,13 @@ test('a small update downloads only what changed; anything odd falls back to the
   const dmg = await image(join(base, 'new'), `${target}.dmg`), releases = 'https://github.com/vandit2209/Focus-PDF-Reader/releases/';
   const data = Object.fromEntries(await Promise.all(['dmg', 'index', 'pieces'].map(async kind => [`Margin-2.0.0-mac.${kind}`, await readFile(`${target}.${kind}`)])));
   async function update(change = {}) {
+    let drops = change.drops ?? 0;
     const served = { ...data, ...change.served }, got = { small: 0, whole: 0 }, folder = await mkdtemp(join(base, 'updates-'));
     const assets = Object.entries(data).map(([name, bytes]) => ({ name, size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }));
     const fetch = async (address, { headers }) => {
       if (address === `${releases}latest`) return new Response(null, { status: 302, headers: { location: `${releases}tag/v2.0` } });
-      if (address.endsWith('/latest.json')) return Response.json({ assets });
+      if (address.endsWith('/latest.json')) return Response.json({ assets: assets.filter(a => !change.noPieces || a.name.endsWith('.dmg')) });
+      if (address.endsWith('.index') && drops-- > 0) throw Error('The connection dropped');
       const bytes = served[address.split('/').at(-1)], range = /^bytes=(\d+)-(\d+)$/.exec(headers.Range || '');
       if (address.endsWith('.dmg')) got.whole += bytes.length;
       if (!range || change.noRanges) return new Response(bytes);
@@ -170,17 +172,42 @@ test('a small update downloads only what changed; anything odd falls back to the
       return new Response(part, { status: 206 });
     };
     const replacer = await createReplacer({ program: old.program, id: own.id, folder });
-    const updates = createUpdates({ current: '1.0.0', folder, auto: true, ending: '-mac.dmg', replacer, fetch, tell() {}, keepAuto() {} });
+    const notes = [], updates = createUpdates({ current: '1.0.0', folder, auto: true, ending: '-mac.dmg', replacer, fetch, tell() {}, keepAuto() {}, note: text => notes.push(text) });
     await updates.check({ quiet: true });
-    return { updates, got, folder, replacer };
+    return { updates, got, folder, replacer, notes };
   }
-  const failed = t.mock.method(console, 'error', () => {});
   const damaged = Buffer.from(data['Margin-2.0.0-mac.pieces'].map(b => b ^ 1));
   for (const change of [{ served: { 'Margin-2.0.0-mac.pieces': damaged } }, { served: { 'Margin-2.0.0-mac.index': data['Margin-2.0.0-mac.pieces'] } }, { noRanges: true }]) {
-    const { updates, got } = await update(change);
-    assert.deepEqual([updates.state.phase, updates.state.own, got.whole], ['ready', true, data['Margin-2.0.0-mac.dmg'].length]);
+    // The whole app is many times as much, so it is never fetched before the reader has seen its size and agreed.
+    const { updates, got, notes } = await update(change), whole = data['Margin-2.0.0-mac.dmg'].length;
+    assert.deepEqual([updates.state.phase, updates.state.own, updates.state.whole, got.whole, notes.length], ['available', true, whole, 0, 2]);
+    await updates.download();
+    assert.deepEqual([updates.state.phase, updates.state.own, got.whole], ['ready', true, whole]);
   }
-  assert.equal(failed.mock.callCount(), 3);
+  const without = await update({ noPieces: true });
+  assert.deepEqual([without.updates.state.phase, without.updates.state.whole > 0, without.got.whole], ['available', true, 0]);
+  const dropped = await update({ drops: 1 }); // One lost connection is not the end of the small update.
+  assert.deepEqual([dropped.updates.state.phase, dropped.updates.state.whole, dropped.got.whole, dropped.notes.length], ['ready', 0, 0, 1]);
+
+  // macOS refuses to let the app be replaced: the finished one is handed over, and nothing is downloaded again.
+  const refused = await update();
+  if (process.getuid() !== 0) {
+    await chmod(join(old.app, '..'), 0o555);
+    let reason;
+    try { refused.replacer.swap(); } catch (error) { reason = error.message; }
+    await chmod(join(old.app, '..'), 0o755);
+    assert.match(reason, /EACCES|EPERM/);
+    await refused.updates.handOver(reason);
+    await refused.updates.download(); // Not even when asked: it is here.
+    assert.deepEqual([refused.updates.state.phase, refused.updates.state.own, refused.got.whole], ['ready', false, 0]);
+    assert.deepEqual((await readdir(refused.updates.file)).sort(), ['Applications', 'Margin.app']);
+    assert.equal(await realpath(join(refused.updates.file, 'Applications')), join(old.app, '..'));
+    execFileSync('diff', ['-r', join(refused.updates.file, 'Margin.app'), fresh.app]);
+    execFileSync('codesign', ['--verify', '--deep', '--strict', join(refused.updates.file, 'Margin.app')]);
+    assert.match(refused.notes.at(-1), /EACCES|EPERM/);
+    await refused.updates.tidy();
+    assert.ok(existsSync(old.program)); // The link beside it leads to the installed app, which stays.
+  }
   const { updates, got, folder, replacer } = await update();
   assert.deepEqual([updates.state.phase, updates.state.own, updates.file, got.whole], ['ready', true, null, 0]);
   assert.ok(got.small > 0 && got.small < 3 * 65536, String(got.small));
@@ -188,8 +215,8 @@ test('a small update downloads only what changed; anything odd falls back to the
   replacer.swap();
   execFileSync('diff', ['-r', old.app, fresh.app]);
   execFileSync('codesign', ['--verify', '--deep', '--strict', old.app]);
-  updates.handOver(); // Refused after all: the whole download is offered.
-  assert.deepEqual([updates.state.phase, updates.state.own], ['available', false]);
+  await updates.handOver('nothing is left to hand over');
+  assert.deepEqual([updates.state.phase, updates.state.own, updates.state.whole > 0], ['available', false, true]);
 });
 test('a list of pieces cannot reach outside the new app', () => {
   const list = change => gzipSync(JSON.stringify({ format: 1, version: '2.0.0', pieces: [['a'.repeat(64), 0, 9]], entries: [{ path: 'Contents/a', size: 3, run: false, pieces: [0] }], ...change }));
