@@ -4,7 +4,7 @@
 set -euo pipefail
 version="$(node -p 'require("./package.json").version')"; app=release/mac-universal/Margin.app
 build="npx electron-builder --config desktop/electron-builder.yml --publish never"
-$build --mac dir
-$build --mac dmg --prepackaged "$app" & image=$!
+$build --mac dir --universal
+$build --mac dmg --universal --prepackaged "$app" & image=$!
 node desktop/pieces.mjs "$app" "$version" "release/Margin-$version-mac" & pieces=$!
 wait $image; wait $pieces

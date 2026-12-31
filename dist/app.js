@@ -2810,7 +2810,8 @@ async function leave(kept) {
   kept();
   const saved = async () => { while (state.saving) await new Promise(done => setTimeout(done, 50)); };
   await saved();
-  if (state.dirty && canAutosave()) { await saveToPDF(true); await saved(); await keep(); }
+  if (state.dirty && canAutosave()) { await saveToPDF(true); await saved(); }
+  await keep(); // Also after a save that was under way already: these marks are in the PDF now.
 }
 /** Close the document and show the welcome page. */
 async function goHome() {

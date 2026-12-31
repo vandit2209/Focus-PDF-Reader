@@ -43,6 +43,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: 1 } # The builder fetches its own.
       - name: The tag and the app agree on the version
         if: github.ref_type == 'tag'
         shell: bash
@@ -106,18 +107,37 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - &paper
-        name: Fetch the paper the tests read, which is not ours to publish
+      - name: Fetch the paper the tests read, which is not ours to publish
         run: |
           curl -sfL --retry 5 --retry-all-errors -o tests/math-paper.pdf https://arxiv.org/pdf/1706.03762v7
           echo "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697  tests/math-paper.pdf" | shasum -a 256 -c
       - run: npm ci --no-audit --no-fund
         env: { ELECTRON_SKIP_BINARY_DOWNLOAD: 1 }
       # Nothing is tried twice: a test that fails now and then has found something.
-      - run: npx playwright test --shard=${{ matrix.part }}/8 --reporter=line
+      - run: npx playwright test --shard=${{ matrix.part }}/8 --reporter=list
 
-  # The app's own tests, and the unit tests on each system.
-  test-app:
+  # The app's own tests, and those a Mac is needed for.
+  test-mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    name: test on a Mac (${{ matrix.part }})
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright test --grep '(app|update)\.spec|@mac' --shard=${{ matrix.part }}/2 --workers=2 --reporter=list
+
+  # The unit tests, on each system.
+  test-units:
     strategy:
       fail-fast: false
       matrix:
@@ -125,7 +145,7 @@ jobs:
           - { name: mac, os: macos-26 }
           - { name: windows, os: windows-latest }
           - { name: linux, os: ubuntu-latest }
-    name: test app (${{ matrix.name }})
+    name: unit tests (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -141,8 +161,6 @@ jobs:
         run: npm test
       - if: matrix.name != 'mac'
         run: node --test tests/desktop.test.mjs tests/library.test.mjs tests/chatgpt.test.mjs
-      - if: matrix.name == 'mac'
-        run: npx playwright test app.spec update.spec --reporter=line
 
   # Into a draft nobody else sees, while the tests may still be running.
   upload:
@@ -183,7 +201,7 @@ jobs:
           gh release view "$RELEASE" >/dev/null 2>&1 || gh release create "$RELEASE" --draft --title "NOT CHECKED $RELEASE" --notes "Do not publish: the checks have not finished, or one failed."
 
   release:
-    needs: [build, test, test-app, upload, draft]
+    needs: [build, test, test-mac, test-units, upload, draft]
     runs-on: ubuntu-latest
     permissions:
       contents: write

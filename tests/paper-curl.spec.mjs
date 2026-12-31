@@ -78,7 +78,7 @@ test('lost GPU context releases the turn and permits subsequent navigation', asy
   await page.locator('#previousPage').click();
   await expect(page.locator('#position')).toHaveText('Page 1 of 3');
 });
-test('quick edge taps turn, zoomed turns settle continuously and GPU buffers can be reused', async ({ page }) => {
+test('quick edge taps turn, zoomed turns settle continuously and GPU buffers can be reused', { tag: '@mac' }, async ({ page }) => {
   await open(page);
   // Observe real animation frames to catch stalled or discontinuous settling.
   await page.evaluate(() => {
