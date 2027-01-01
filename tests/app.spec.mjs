@@ -232,14 +232,13 @@ test('uninstalling removes Margin’s folder and nothing else, and warns about m
 test('uninstalling while a mark is being saved does not call it lost', async ({ margin }) => {
   const { page } = margin, path = await margin.write('Kept.pdf');
   await margin.open(path);
-  await mark(page);
-  await page.locator('#settingsButton').click();
-  await page.locator('#settingsUninstallTab').click();
-  // Pressed at the very moment the file is being written.
-  await page.evaluate(() => new Promise(done => {
+  // Pressed at the very moment the file is being written. Watched from before the mark is made, as a slow
+  // computer may have saved it by the time anything else is done.
+  await page.evaluate(() => {
     const label = document.querySelector('#saveLabel');
-    new MutationObserver((_, watcher) => { if (!label.textContent.startsWith('Saving')) return; watcher.disconnect(); document.querySelector('#uninstallButton').click(); done(); }).observe(label, { childList: true, characterData: true, subtree: true });
-  }));
+    new MutationObserver((_, watcher) => { if (!label.textContent.startsWith('Saving')) return; watcher.disconnect(); document.querySelector('#uninstallButton').click(); }).observe(label, { childList: true, characterData: true, subtree: true });
+  });
+  await mark(page);
   await expect.poll(() => margin.seen('asked')).toHaveLength(1);
   expect((await margin.seen('asked'))[0].detail).not.toContain('Kept.pdf');
   expect(await kinds(path)).toEqual(['Highlight']);
