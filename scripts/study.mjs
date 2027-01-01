@@ -148,6 +148,9 @@ export function studyRequest(given) {
   const ask = text(given.ask, 4000).trim();
   if (!ask && !["read", "stuck", "recap"].includes(given.kind)) return null;
   const part = (title, body) => body ? `## ${title}\n${body}\n\n` : "";
+  const told = (t, where) => Number(t?.page) ? `(about ${where} passage, page ${Number(t.page)}${t.latest === true ? "; this was your most recent exchange" : ""})\n` : "";
+  const exchanges = (turns, where) => list(turns, 8).map(t => `${told(t, where)}Reader: ${text(t?.ask, 1000)}\nYou: ${text(t?.answer, 4000)}`).join("\n\n");
+  const ahead = exchanges(given.ahead, "a later");
   const { map = {} } = given, line = (name, means) => `- ${text(name, 200)}: ${text(means, 400)}`;
   const about = part("Paper", text(given.title, 300))
     + part("What the paper is about", text(map?.gist, 2000))
@@ -157,12 +160,13 @@ export function studyRequest(given) {
     + part("How the reader asked for earlier explanations to be redone", list(given.wishes, 5).map(w => `- ${text(w, 300)}`).join("\n"))
     + part("Symbols", list(map?.symbols, 20).map(s => line(`$${text(s?.sign, 80)}$`, s?.means)).join("\n"))
     + part("Earlier passages this one builds on", list(given.linked, 4).map(p => `(page ${Number(p?.page)}) ${text(p?.text, 1500)}`).join("\n\n"))
-    + part("The passage just before", text(given.before, 1500))
+    + part(`The passage just before${given.skipped === true ? " (not discussed with the reader, who may have skipped it)" : ""}`, text(given.before, 1500))
     + part(`THE PASSAGE BEING STUDIED (page ${Number(given.page) || "?"}${given.section ? `, section ${text(given.section, 120)}` : ""})`, text(given.passage, 12000) || "[No selectable text. See the page image.]")
     + part("Questions the reader wrote in the margins earlier", list(given.questions, 15).map(q => `- ${text(q, 300)}`).join("\n"))
+    + part("Background: discussed further on in the paper", ahead && `The reader skipped ahead and has now come back to this passage. You may point to these where it helps, but do not take them as a sign that this passage is understood. Long ones are shortened.\n\n${ahead}`)
     + part("Your notes on the earlier conversation", list(given.notes, 12).map(n => text(n, 4000)).join("\n\n"))
     + part("Already covered earlier in this conversation", list(given.covered, 60).map(c => `- ${text(c, 160)}`).join("\n"))
-    + part("The conversation so far, newest last", list(given.turns, 8).map(t => `Reader: ${text(t?.ask, 1000)}\nYou: ${text(t?.answer, 4000)}`).join("\n\n"));
+    + part("The conversation so far, in the order of the paper, with this passage last", exchanges(given.turns, "an earlier"));
   if (recap) return { instructions: RECAP, about: `${about}## What the reader says now\nI am back after a break. Catch me up.` };
   const thought = given.kind === "read" || given.kind === "stuck" ? text(given.thought, 2000).trim() : "";
   const rejected = text(given.rejected, 4000).trim();

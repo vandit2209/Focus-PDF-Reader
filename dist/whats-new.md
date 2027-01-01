@@ -1,3 +1,14 @@
+## Margin 2.0.3
+
+Study mode lets you start anywhere, and every feature now has a guide.
+
+- **Skip passages in Study mode.** **Previous passage**, **Next passage** and the **Ask** box are always there, also before you choose **I’ve read it**. A skipped passage is not counted as finished, and waits for you.
+- **Come back to what you skipped.** The tutor is told your discussions in the order of the paper, not in the order you had them. What you discussed further on goes along only as background.
+- **Long PDFs open sooner in Study mode.** Above 40 pages, Margin starts with the pages around your place and reads the others meanwhile. You can ask once they are read.
+- **Questions point at the whole sentence.** Pointing at a tricky sentence marked only its first words, and sometimes nothing. Now all of it is marked.
+- **Guides with pictures.** [What each feature does, and how it works](https://github.com/vandit2209/Focus-PDF-Reader/blob/main/features/README.md). The start page and **Settings → Reading guide** lead there too.
+- **Smaller repairs.** Marks are no longer called unsaved after closing Margin while it was saving them, and bold words in a **Welcome back** recap stay in their line.
+
 ## Margin 2.0.2
 
 Repairs what was broken in 2.0.1 and earlier versions.

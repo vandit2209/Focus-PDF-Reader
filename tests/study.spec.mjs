@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { createLibrary } from '../scripts/library.mjs';
 import { createServer } from '../scripts/server.mjs';
 import { createChatGPT } from '../scripts/chatgpt.mjs';
@@ -363,6 +364,14 @@ test('tricky sentences are marked, and the reader is caught up after a break', (
   await expect(page.locator('#studySpotList button')).toHaveText(['What is transduction?']);
   await expect(page.locator('.mark.passage-spot').first()).toBeAttached();
   await shot('10-spots');
+  // Pointing at the question shows its whole sentence, not only the words that were quoted.
+  const area = name => page.locator(`.mark.${name}`).evaluateAll(all => all.reduce((sum, m) => sum + m.getBoundingClientRect().width, 0));
+  await page.locator('#studySpotList button').hover();
+  await expect(page.locator('.mark.passage-quote').first()).toBeAttached();
+  expect(await area('passage-quote')).toBeGreaterThan(await area('passage-spot') * 2);
+  await shot('15-whole-sentence');
+  await page.locator('#studyLook').hover();
+  await expect(page.locator('.mark.passage-quote')).toHaveCount(0);
   expect(looked.length).toBe(1);
   await tab(page, 'Settings');
   await page.locator('#studyHelp').uncheck();
@@ -491,6 +500,67 @@ for (const seed of (process.env.STUDY_SEEDS || '1,2,3,4,5,6').split(',').map(Num
   const where = await page.locator('#studyWhere').textContent();
   await page.locator(await page.locator('#studyNextPassage').isEnabled() ? '#studyNextPassage' : '#studyPrevious').click();
   await expect(page.locator('#studyWhere')).not.toHaveText(where);
+}));
+/** A PDF with one passage on each page. */
+async function longPaper(pages) {
+  const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica);
+  for (let p = 1; p <= pages; p++) {
+    const sheet = pdf.addPage([612, 792]);
+    for (let i = 0; i < 9; i++) sheet.drawText(`${i ? 'and' : `Page${p} says that`} the learned value stays below its true value for every policy${i === 8 ? '.' : ''}`, { x: 72, y: 700 - i * 14, size: 11, font });
+  }
+  return { name: 'long.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) };
+}
+test('passages can be skipped and discussed later, in a long PDF too', ({ page, context }) => studying({ page, context }, async ({ fake, errors, asked, openPaper, shot }) => {
+  const where = page.locator('#studyWhere'), turns = page.locator('.study-turn'), next = page.locator('#studyNext');
+  await signIn({ page, context, fake, openPaper });
+  await expect(page.locator('#studyRead')).toBeVisible();
+  // Nothing was explained, and the reader can go on, go back and ask.
+  await expect(page.locator('#studyBack')).toBeDisabled();
+  await shot('13-skip');
+  await next.click();
+  await next.click();
+  await expect(where).toContainText('Passage 3 of');
+  await expect(page.locator('#studyDone')).toHaveJSProperty('value', 0); // Skipped is not finished.
+  await page.locator('#studyAsk').fill('About three?');
+  await page.locator('#studySend').click();
+  await expect(turns).toHaveCount(1);
+  await expect(page.locator('#studyIRead')).toBeVisible(); // The passage itself can still be explained.
+  await shot('14-asked-first');
+  await page.locator('#studyBack').click();
+  await expect(where).toContainText('Passage 2 of');
+  await page.locator('#studyIRead').click();
+  await expect(turns).toHaveCount(1);
+  expect(asked.at(-1).text).toMatch(/a later passage[^]*About three\?/);
+  await expect(page.locator('#studyRead')).toBeHidden();
+
+  // A long PDF is read in two parts, which make one paper.
+  await page.locator('#fileInput').setInputFiles(await longPaper(60));
+  await expect(page.locator('#fileName')).toContainText('long');
+  await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
+  await page.locator('#studyButton').click();
+  await page.locator('#studyStart').click();
+  await expect(where).toHaveText('Passage 1 of 60');
+  await page.locator('#studySection').selectOption({ index: 0 });
+  for (let i = 0; i < 20; i++) await next.click();
+  await expect(where).toHaveText('Passage 21 of 60');
+  await page.locator('#studyIRead').click();
+  await expect(turns).toHaveCount(1);
+  expect(asked.at(-1).text).toContain('Page21 says');
+
+  // Opened again in the middle, it shows that place before all pages are read, and keeps it after.
+  await page.goto(page.url());
+  await page.locator('#fileInput').setInputFiles(await longPaper(60));
+  await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
+  await page.evaluate(() => { const where = document.querySelector('#studyWhere'); window.places = []; new MutationObserver(() => window.places.push(where.textContent)).observe(where, { childList: true }); });
+  await page.locator('#studyButton').click();
+  await expect(where).toHaveText('Passage 21 of 60');
+  expect(await page.evaluate(() => window.places.filter(Boolean)[0])).toBe('Page 21 · reading the other pages…');
+  await expect(page.locator('#studyExcerpt')).toContainText('Page21 says');
+  await expect(turns).toHaveCount(1);
+  await page.locator('#studyBack').click();
+  await expect(turns).toHaveCount(0);
+  await expect(page.locator('#studyIRead')).toBeEnabled();
+  expect(errors).toEqual([]);
 }));
 test('the website has no Study mode', async ({ page }) => {
   await page.goto('http://127.0.0.1:4273');

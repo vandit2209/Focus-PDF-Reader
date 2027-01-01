@@ -50,6 +50,27 @@ export function matchParts(index, [start, end]) {
   }
   return parts;
 }
+/** Where a quote stands in `items`, as matchParts() gives it; empty when it is not there. Spaces do not count,
+ * because a PDF seldom stores them around signs. A tutor quotes only how a sentence begins, so with
+ * `sentence` a quote of several words that opens a sentence covers all of it; a mere phrase stays as it is. */
+export function findQuote(items, quote, sentence = false) {
+  const index = buildIndex(items);
+  const at = index.text.split('').flatMap((c, i) => c === ' ' ? [] : [i]), needle = normalizeQuery(quote).replaceAll(' ', '');
+  const hit = needle ? at.map(i => index.text[i]).join('').indexOf(needle) : -1;
+  if (hit < 0) return [];
+  const start = at[hit];
+  let end = at[hit + needle.length - 1] + 1;
+  if (sentence && typeof Intl.Segmenter === 'function' && normalizeQuery(quote).split(' ').length >= 5) {
+    // Capitals tell where sentences begin, so they are taken from the original text.
+    const text = index.item.map((item, i) => index.text[i] === ' ' ? ' ' : items[item].str[index.char[i]]).join('');
+    const sentences = [...new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)];
+    if (sentences.some(s => s.index + s.segment.search(/\S/) === start)) {
+      const last = sentences.find(s => s.index + s.segment.length >= end);
+      end = last.index + last.segment.trimEnd().length;
+    }
+  }
+  return matchParts(index, [start, end]);
+}
 /** Readable context around a match, taken from the original text. */
 export function snippet(items, index, [start, end], around = 42) {
   const original = (a, b) => {

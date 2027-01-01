@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findPassages, passageAt } from '../dist/passages.js';
-import { conceptsAt, contextFor, placeOf, readJson, readMap, readRecord, namedIn, showVersion, splitAnswer } from '../dist/study.js';
+import { conceptsAt, contextFor, placeOf, readJson, readMap, readRecord, namedIn, showVersion, splitAnswer, toldInFull } from '../dist/study.js';
 import { addNotes, eventsOf, fitOf, forget, levelsOf, notesDue, overviewOf, readGroups, readSigns, readSpots, readTopics, readerFor, shakyIn, spotsDue, unsorted } from '../dist/study-progress.js';
 import { studyRequest } from '../scripts/study.mjs';
 
@@ -64,11 +64,46 @@ test('a passage is explained with what it builds on and the recent conversation'
   const context = contextFor({ passages, turns, map, at: 3 });
   assert.deepEqual(context.map.concepts.map(c => c.name), ['Bellman backup']);
   assert.deepEqual(context.linked.map(p => p.page), [1]);
-  assert.deepEqual(context.turns.map(t => t.answer), ['Answer 3', 'Answer 4', 'Answer 5', 'Answer 6', 'Answer 7']);
-  assert.deepEqual(context.covered, ['Topic 0', 'Topic 1', 'Topic 2']);
+  assert.deepEqual(context.turns.map(t => t.answer), ['Answer 1', 'Answer 4', 'Answer 7', 'Answer 2', 'Answer 5']); // The nearest, in the order of the paper.
+  assert.deepEqual(context.covered, ['Topic 0', 'Topic 3', 'Topic 6']);
   const { about, instructions } = studyRequest({ kind: 'topic', ask: 'Topic 9', quote: 'shrinks', title: 'T', ...context, questions: ['What is a backup?'] });
   for (const part of ['As in Theorem 3.1', 'Bellman backup: m', 'What is a backup?', '- Topic 0', 'You: Answer 7', 'Explain this further: Topic 9']) assert.ok(about.includes(part), part);
   assert.match(instructions, /```study/);
+});
+test('what was discussed out of order is told in the order of the paper', () => {
+  const paper = Array.from({ length: 12 }, (_, i) => ({ id: `${i}:0`, page: i, section: '', text: `Passage ${i}`, parts: [{ page: i, from: 0, to: 5 }] }));
+  const said = (...places) => places.map((p, i) => ({ id: `t${i}`, passage: `${p}:0`, kind: 'ask', ask: `Q${i}`, text: `A${i}` }));
+  const order = (turns, at) => toldInFull({ passages: paper, turns, at }).map(t => t.id);
+  assert.deepEqual(order(said(0, 1, 2, 3, 4, 5, 5), 5), ['t2', 't3', 't4', 't5', 't6']); // Read in order: the last five.
+  // 1, 2, 5 and 6 were discussed; the reader comes back to 3, which was skipped.
+  const turns = said(1, 2, 5, 6, 3), context = contextFor({ passages: paper, turns, map: null, at: 3 });
+  assert.deepEqual(context.turns.map(t => [t.answer, t.page]), [['A0', 2], ['A1', 3], ['A4', undefined]]); // 1, 2, 3: nothing in between.
+  assert.deepEqual(context.ahead.map(t => [t.answer, t.page, t.latest]), [['A2', 6, false], ['A3', 7, false]]);
+  // Later passages are shortened, except when the reader comes straight from one.
+  const wordy = said(2, 6, 5).map(t => ({ ...t, text: 'word '.repeat(200) })), back = contextFor({ passages: paper, turns: wordy, map: null, at: 3 });
+  assert.deepEqual(back.ahead.map(t => [t.page, t.answer.length > 900, t.latest]), [[6, true, true], [7, false, false]]);
+  assert.deepEqual(back.turns.map(t => t.page), [3]);
+  const sent = studyRequest({ kind: 'ask', ask: 'Why?', ...context }).about;
+  assert.match(sent, /## Background: discussed further on[^]*page 6[^]*page 7[^]*## The conversation so far[^]*page 2[^]*page 3[^]*You: A4[^]*My question: Why\?/);
+  assert.doesNotMatch(studyRequest({ kind: 'ask', ask: 'Why?', ...contextFor({ passages: paper, turns: said(1, 2, 3), map: null, at: 3 }) }).about, /Background/);
+  // Many later ones: the nearest few are shortened, the others only named, and none is lost.
+  const many = contextFor({ passages: paper, turns: said(11, 10, 9, 8, 7, 6, 5, 3), map: null, at: 3 });
+  assert.deepEqual([many.ahead.map(t => t.page), many.covered], [[6, 7, 8, 9, 10], ['Q1', 'Q0']]);
+  assert.equal(context.skipped, false);
+  // The latest exchange is never left out, and takes no room from the thread.
+  assert.deepEqual(order(said(0, 0, 1, 2, 2, 1, 9, 10), 3), ['t7', 't1', 't2', 't5', 't3', 't4']);
+  const ahead = contextFor({ passages: paper, turns: said(1, 2, 8), map: null, at: 5 }), { about } = studyRequest({ kind: 'read', ...ahead });
+  assert.equal(ahead.skipped, true);
+  assert.match(about, /The passage just before \(not discussed/);
+  assert.match(about, /a later passage, page 9; this was your most recent[^]*an earlier passage, page 3\)/);
+  // Notes too, and the exchanges in one note.
+  const long = said(7, 7, 7, 1, 1, 1, 4, 4, 4, 4, 4), notes = [{ text: 'On 7', turns: ['t0', 't1', 't2'] }, { text: 'On 1', turns: ['t3', 't4', 't5'] }];
+  assert.deepEqual(contextFor({ passages: paper, turns: long, notes, map: null, at: 4 }).notes, ['On 1', 'On 7']);
+});
+test('pages that are still to be read are left out, and passages keep their ids', () => {
+  const pages = Array.from({ length: 6 }, (_, i) => page(column(prose(8, `Start${i}`), 100, 700))), all = findPassages(pages), some = findPassages(pages.map((p, i) => i > 1 && i < 5 ? p : null));
+  assert.equal(all.length, 6);
+  assert.deepEqual(some, all.slice(2, 5));
 });
 test('a wrong prediction gets a hint first, and the answer after a second try', () => {
   const given = { kind: 'predict', ask: 'It grows', question: 'Up or down?', expected: 'Down.' };

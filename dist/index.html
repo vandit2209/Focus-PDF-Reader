@@ -20,7 +20,7 @@
     <header class="topbar">
       <a class="brand" href="./" aria-label="Margin home"
         ><span class="brand-icon">m<span>·</span></span
-        >margin<span class="app-version" title="Version of Margin">v2.0.2</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
+        >margin<span class="app-version" title="Version of Margin">v2.0.3</span><span class="brand-tag">A LITTLE MORE FOCUS</span></a
       >
       <div id="headerActions" class="header-actions">
         <span class="local-label">◉ Files stay on your device</span
@@ -47,6 +47,9 @@
       <button id="demoButton" class="text-button">
         Take a look with a sample document <span>↗</span>
       </button>
+      <a class="text-button" href="https://github.com/vandit2209/Focus-PDF-Reader/blob/main/features/README.md" target="_blank" rel="noopener noreferrer">
+        See what Margin can do <span>↗</span>
+      </a>
       <div class="features">
         <article>
           <span class="feature-symbol">▧</span>
@@ -80,7 +83,7 @@
     </main>
     <section id="reader" hidden aria-label="PDF reader">
       <div id="readerToolbar" class="toolbar">
-        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v2.0.2</span></a>
+        <a id="homeLink" class="home-link" href="./" aria-label="Margin home" title="Home — open another PDF"><span class="brand-icon" aria-hidden="true">m<span>·</span></span><span class="app-version" title="Version of Margin">v2.0.3</span></a>
         <button id="sidebarToggle" class="icon-button" aria-controls="documentSidebar" aria-expanded="true" aria-label="Hide page sidebar" title="Hide page sidebar" data-keys="sidebar">☰</button>
         <div class="document-title">
           <strong id="fileName"></strong><small id="fileInfo"></small>
@@ -232,6 +235,7 @@
               <label class="study-option"><span>Adapt to what I know<small>Shorter where you are sure, slower where you are not. Off: your levels are neither tracked nor sent.</small></span><input id="studyAdapt" class="pill-switch" type="checkbox" role="switch" checked /></label>
               <label class="study-option"><span>Reading help<small>Dotted lines under tricky sentences, and a recap when you come back.</small></span><input id="studyHelp" class="pill-switch" type="checkbox" role="switch" checked /></label>
             </div>
+            <p class="study-note"><a href="https://github.com/vandit2209/Focus-PDF-Reader/blob/main/features/study-mode.md" target="_blank" rel="noopener noreferrer">How Study mode works</a>, with pictures.</p>
             <p id="studyUsage" class="study-note"></p>
             <details>
               <summary>What is sent?</summary>
@@ -245,6 +249,9 @@
             <div class="study-ask"><textarea id="studyAsk" rows="1" aria-label="Ask about this passage" placeholder="Ask anything about this passage"></textarea><button id="studySend" class="button" data-asks>Ask</button></div>
             <div class="study-go">
               <button id="studySentence" class="button" title="Click a sentence on the page first" data-asks>Explain this sentence</button>
+            </div>
+            <div class="study-go">
+              <button id="studyBack" class="button">← Previous passage</button>
               <button id="studyNext" class="button study-main">Next passage →</button>
             </div>
           </footer>
@@ -520,6 +527,7 @@
           </section>
           <section id="settingsGuide" role="tabpanel" aria-labelledby="settingsGuideTab" hidden>
             <h2>Find your reading rhythm</h2>
+            <p>The essentials are below. <a href="https://github.com/vandit2209/Focus-PDF-Reader/blob/main/features/README.md" target="_blank" rel="noopener noreferrer">The guides</a> explain every feature with pictures.</p>
             <p>
               Click any word to place your focus. Start a mark, move or hover to
               preview, then press the shortcut again to keep it. Ranges work in either

@@ -2,15 +2,20 @@
 
 Follow a PDF one word or sentence at a time. Highlight passages, add notes and keep questions beside the text that prompted them. Reading works offline without an account. Optional AI features and update checks use the internet.
 
-[Download Margin](https://github.com/vandit2209/Focus-PDF-Reader/releases/latest) · [Try the web reader](https://vandit2209.github.io/Focus-PDF-Reader/) · [What’s new in 2.0](https://github.com/vandit2209/Focus-PDF-Reader/releases/tag/v2.0.0)
+[Download Margin](https://github.com/vandit2209/Focus-PDF-Reader/releases/latest) · [Try the web reader](https://vandit2209.github.io/Focus-PDF-Reader/) · [Guides to every feature](features/README.md) · [What’s new](dist/whats-new.md)
 
 ## Features
 
-![Margin showing the sample PDF with a blue word pointer, a yellow highlight, an underline and page previews](docs/screenshots/reading.png)
+![A paper in Margin with a blue word pointer, a yellow and a green highlight, an underline and page previews](docs/screenshots/reading.png)
 
 Click a word and use the arrow keys to move. Press **S** to follow a whole sentence. Press **H** at the start and end of a highlight, or **U** for an underline.
 
-**New in 2.0** · [Ask Claude inside Margin](#ask-claude-inside-margin-optional), [connect the Claude desktop app](#connect-the-claude-app-optional) or [switch tutors during a study session](#study-a-paper-optional). The screenshots below use the bundled sample PDF and illustrative answers.
+**The [guides](features/README.md) explain each feature**, with pictures, diagrams and how it works inside:
+
+- **Read:** [reading focus](features/reading-focus.md) · [pages and layout](features/pages-and-layout.md) · [search and copy](features/search-and-copy.md) · [shortcuts](features/shortcuts.md)
+- **Mark and keep:** [highlights, underlines and notes](features/marks.md) · [questions](features/questions.md) · [review and export](features/review-and-export.md) · [opening and saving](features/opening-and-saving.md)
+- **With AI, if you want it:** [Ask AI](features/ask-ai.md) · [Connect Claude](features/connect-claude.md) · [Study mode](features/study-mode.md) · [What I know](features/what-i-know.md)
+- **The app:** [updates and uninstalling](features/updates.md)
 
 | Feature | App | Local version (`npm start`) | Website |
 | --- | --- | --- | --- |
@@ -171,13 +176,15 @@ It is not available on the published website, which has no local server.
 
 ## Study a paper (optional)
 
-Study mode is in **beta**: it works, but may still change, and its explanations and levels have had little real use yet.
+The guide to [Study mode](features/study-mode.md) explains it with pictures. Study mode is in **beta**: it works, but may still change, and its explanations and levels have had little real use yet.
 
 **Study** in the toolbar opens a tutor beside the page. It divides the paper into short passages and takes them one at a time, with your own [ChatGPT](#ask-chatgpt-optional) or [Claude](#ask-claude-inside-margin-optional) plan. The menus for the model and its effort stay at the top of the panel; you can change them at any step, also from ChatGPT to Claude and back in the middle of a paper:
 
 1. **You try first.** The passage is tinted on the page, with one thing to look for. Write what you think it says if you like, then choose **I’ve read it** or **I’m stuck**.
 2. **The tutor explains** it briefly, with an intuition. For equations it puts in small numbers: a normal case, then edge cases.
 3. **You choose.** Pick a suggested topic, ask your own question, let it explain the sentence you are on, answer a quick prediction, or go to the **Next passage**. With the Claude Learn skill, a prediction that misses gets a hint and a narrower question first, and the answer after your second try.
+
+You can start anywhere: **Next passage** and **Previous passage** also work before anything is explained, and you can ask a question without choosing **I’ve read it**. A skipped passage is not counted as finished. When you come back to it, the tutor gets the exchanges that lead up to it in the order of the paper, not in the order you had them, and what you discussed further on only as background.
 
 ![Study mode with a highlighted passage, a sample explanation, a prediction and a follow-up topic](docs/screenshots/study.png)
 
@@ -188,13 +195,23 @@ Study mode is in **beta**: it works, but may still change, and its explanations 
 - **Adapt to what I know** and **Reading help**, under **Settings**, switch these off, each by itself. With both off, only the plain explanations are left.
 - **Explain again** under an explanation has it redone, with your wishes if you give any (*simpler*, *another example*). The new version takes the place of the old one, so later steps send only the version you see. **Previous version** goes back.
 - **Remove** takes out a question with its answer, and later steps no longer send it. **Undo** stays in its place for 10 seconds, or until you go to another passage.
-- **What is sent.** Nothing until you press **Start studying**. Then the text of the whole paper goes once to the service you chose (OpenAI for ChatGPT, Anthropic for Claude), for an overview of its ideas and symbols. Each step sends the passage, short parts it builds on, the last five exchanges, short notes on older ones, your levels (also from other papers), and questions you marked nearby. The tutor writes the notes in the background, once for every eight older exchanges; if you remove one of these, notes that cover it are dropped and written anew. Also in the background, each answer is sent back once to see what it shows of your level, the next eight passages are sent ahead to find tricky sentences, and the names of new ideas to sort them into topics. The overview of a new paper is told the names of ideas from your other papers. Pages with equations or figures go as pictures too. The PDF file itself is not sent.
+- **What is sent.** Nothing until you press **Start studying**. Then the text of the whole paper goes once to the service you chose (OpenAI for ChatGPT, Anthropic for Claude), for an overview of its ideas and symbols. Each step sends the passage, short parts it builds on, the five nearest exchanges up to it in the paper, your latest exchange, shortened ones from further on, short notes on older ones, your levels (also from other papers), and questions you marked nearby. The tutor writes the notes in the background, once for every eight older exchanges; if you remove one of these, notes that cover it are dropped and written anew. Also in the background, each answer is sent back once to see what it shows of your level, the next eight passages are sent ahead to find tricky sentences, and the names of new ideas to sort them into topics. The overview of a new paper is told the names of ideas from your other papers. Pages with equations or figures go as pictures too. The PDF file itself is not sent.
 - **What is kept.** The whole conversation stays in Margin's folder (`study`), one file per PDF, and continues where you left off. Your topics are in `topics.json` beside it. It does not change the PDF or your marks, and is not saved into the PDF.
-- **Limits.** Passages are worked out from where the text stands on the page, so an unusual layout may be divided oddly; **Study where I am** goes to any place. Scanned papers are studied page by page, from pictures. Very long documents get an overview of their first part only.
+- **Limits.** Passages are worked out from where the text stands on the page, so an unusual layout may be divided oddly; **Study where I am** goes to any place. Scanned papers are studied page by page, from pictures. Very long documents get an overview of their first part only. A PDF of more than 40 pages opens with the pages around your place; you can ask once the others have been read in the background.
 
 ## Versions
 
 The version is shown beside the logo and matches the [GitHub releases](https://github.com/vandit2209/Focus-PDF-Reader/releases). For a new one, change `version` in `package.json` (`npm version --no-git-tag-version 1.1.0`) and both labels in `dist/index.html`; a unit test, which also runs before each deploy, checks that they agree. Describe it at the top of `dist/whats-new.md`, which Margin shows under **Settings → Updates**. After it is merged, push a tag of the same name (`git tag v1.2 && git push origin v1.2`): GitHub then runs every test, builds the app for each system, installs, tries and removes it there, updates the last published Mac app to the new one to see that the download stays small, and only then puts the installers into a draft release. Add notes and publish the draft; from then on Margin offers it as an update.
+
+### Pictures and guides
+
+The screenshots are made by a script, with a paper written for it and a stand-in for the AI, so nothing private is in them. **After any change to the interface:**
+
+1. Run `npm run screenshots` (about 20 seconds), or `npm run screenshots study marks` to try some of them.
+2. Look at the pictures that changed in `docs/screenshots`.
+3. Bring the matching guide in `features/` up to date. A new feature gets its own guide, listed in `features/README.md`.
+
+`npm test` fails while the interface is newer than its pictures, when a guide is not listed, or when a link or picture is missing. The website is not published and no installers are made until it passes.
 
 ## As a website
 
@@ -256,6 +273,7 @@ PDF text quality still matters. Scans and outlined glyphs without a text layer a
 - `desktop/updates.mjs`, `desktop/replace.mjs`, `desktop/pieces.mjs`, `desktop/uninstall.mjs`, `desktop/installer.nsh`: new versions and complete removal.
 - `desktop/electron-builder.yml`, `.github/workflows/app.yml`: how the installers are made.
 - `dist/demo.html`: the closed-off frame for interactive demos in answers.
+- `features/`: the guides. `scripts/screenshots/`: makes their pictures (`make.mjs`), with the paper, the stand-in tutor and the check that they are current.
 - `scripts/sample.mjs`: regenerates the built-in sample using pdf-lib.
 
 Highlight colors are collected in the `palette` constant in `app.js`; the matching swatches are in HTML/CSS. This is the extension point for a future color picker. Adding arbitrary colors will also require adapting stored-color validation.
@@ -267,6 +285,7 @@ PDF rendering follows [PDF.js's official examples](https://mozilla.github.io/pdf
 ```sh
 npm ci
 npm test
+npm run screenshots   # after a change to the interface
 npx playwright test
 npm audit
 ```

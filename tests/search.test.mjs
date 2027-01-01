@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIndex, findAll, matchParts, snippet } from '../dist/search.js';
+import { buildIndex, findAll, findQuote, matchParts, snippet } from '../dist/search.js';
 const items = (...list) => list.map(entry => typeof entry === 'string' ? { str: entry } : entry);
 test('matches across split items, case, accents and whitespace', () => {
   const source = items('Atten', 'tion  is', ' ', 'ALL you Né', 'ed');
@@ -29,4 +29,13 @@ test('empty queries, limits and non-overlapping matches', () => {
   assert.equal(findAll(index, '  ').length, 0);
   assert.equal(findAll(index, 'aa').length, 2);
   assert.equal(findAll(index, 'a', 3).length, 3);
+});
+test('a quote that opens a sentence covers all of it, whatever the spaces around its signs', () => {
+  const items = [{ str: 'Variants. If we choose ' }, { str: 'R' }, { str: '(μ) to be the KL-', hasEOL: true }, { str: 'divergence, i.e. a prior, then we', hasEOL: true }, { str: 'get exp(Q). Second, we stop.', hasEOL: true }];
+  const found = (...given) => findQuote(items, ...given).map(p => items[p.item].str.slice(p.start, p.end)).join('|');
+  assert.equal(found('If we choose R (μ) to be', true), 'If we choose |R|(μ) to be the KL|divergence, i.e. a prior, then we|get exp(Q).');
+  assert.equal(found('If we choose R(μ) to be'), 'If we choose |R|(μ) to be'); // The dotted line stays short.
+  assert.equal(found('choose R(μ) to be the', true), 'choose |R|(μ) to be the'); // Inside a sentence.
+  assert.equal(found('If we', true), 'If we'); // A mere phrase.
+  assert.equal(found('not in here at all', true), '');
 });

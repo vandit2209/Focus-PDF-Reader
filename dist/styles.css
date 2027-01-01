@@ -228,6 +228,7 @@ button:hover:not(:disabled) {
 .text-button span {
   padding-left: 5px;
 }
+a.text-button { width: fit-content; margin-top: 10px; text-decoration: none; }
 .features {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1080,6 +1081,8 @@ dialog p {
 #studySpots { margin-bottom: 10px; }
 #studySpots button { display: block; padding: 3px 0; border: 0; background: none; text-align: left; font-size: 13px; line-height: 1.4; color: #4c4264; text-decoration: underline dotted #7a54c7 2px; text-underline-offset: 4px; }
 #studyRecapText:empty { display: none; }
+#studyRecapText strong { display: inline; font-size: inherit; color: inherit; } /* Not a card's heading. */
+.study-note a { color: #5b3fa0; }
 #studyRecall { margin: 8px 0; font-size: 13.5px; line-height: 1.5; }
 #studyRecall summary { cursor: pointer; }
 #topicsDialog { width: min(620px, calc(100vw - 32px)); }

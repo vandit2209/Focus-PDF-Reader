@@ -1,7 +1,7 @@
 /** Study mode: what the reader seems to know, over all papers, and notes on the older conversation.
  * Levels go from 0 to 100. They are worked out from what happened, never stored, so removing
  * or redoing a step corrects them. The topics file keeps, per paper, what happened there. */
-import { RECENT, conceptsAt, namedIn, readJson, saidByReader } from './study.js';
+import { RECENT, conceptsAt, namedIn, readJson, saidByReader, toldInFull } from './study.js';
 
 const text = (value, most) => typeof value === 'string' ? value.trim().slice(0, most) : '';
 const list = value => Array.isArray(value) ? value : [];
@@ -88,10 +88,11 @@ export function shakyIn({ passages, map, at, topics }) {
 /** What ChatGPT is told of the reader for one step. `topics` holds what happened before that step. */
 export function readerFor({ passages, map, at, turns, topics, paper, kind }) {
   const known = levelsOf(topics), here = conceptsAt({ passages, map, at }).map(c => c.name), own = new Set((map?.concepts || []).map(c => ideaKey(c.name)));
+  const told = new Set(toldInFull({ passages, turns, at }));
   const matters = ([key, k]) => k.papers.has(paper) || own.has(key);
   return { fit: fitOf(here, known, kind),
     levels: [...known].filter(([, k]) => k.value !== null).sort((a, b) => matters(b) - matters(a)).slice(0, 40).map(([, { name, value }]) => ({ name, value })),
-    wishes: [...new Set(turns.slice(0, -RECENT).map(t => t.wish).filter(Boolean))].slice(-5) };
+    wishes: [...new Set(turns.filter(t => !told.has(t)).map(t => t.wish).filter(Boolean))].slice(-5) };
 }
 
 // ---- The overview of topics
@@ -140,7 +141,8 @@ export function notesDue({ turns, notes }) {
   return notes.length > MOST ? { turns: [], notes: notes.slice(0, MERGE) } : null;
 }
 export function notesRequest({ turns, notes }, passages, placeOf) {
-  return { turns: turns.map(t => ({ page: passages[placeOf(t)].page + 1, ask: saidByReader(t), answer: t.text })), notes: notes.map(n => n.text) };
+  // Noted in the order of the paper; sorting keeps the order of time within a passage.
+  return { turns: [...turns].sort((a, b) => placeOf(a) - placeOf(b)).map(t => ({ page: passages[placeOf(t)].page + 1, ask: saidByReader(t), answer: t.text })), notes: notes.map(n => n.text) };
 }
 /** Puts finished notes in place, in the order of the conversation. Null when a step changed meanwhile. */
 export function addNotes(record, due, versions, source) {

@@ -6,6 +6,7 @@ import { findPassages, passageAt } from './passages.js';
 import { addNotes, eventsOf, forget, ideaKey, levelsOf, namesFor, notesDue, notesRequest, overviewOf, readGroups, readSigns, readSpots, readTopics, readerFor, shakyIn, spotsDue, unsorted } from './study-progress.js';
 import { conceptsAt, contextFor, placeOf, readMap, readRecord, saidByReader, showVersion, skillOf, splitAnswer } from './study.js';
 
+const AT_ONCE = 40, BEFORE = 4, AFTER = 12; // Pages: a longer PDF opens with those around the reader, and the others follow.
 const UNDO_FOR = 10000; // Milliseconds a removed question can be brought back.
 
 /** Study mode: the paper one passage at a time. The reader tries it, ChatGPT or Claude explains,
@@ -20,6 +21,8 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   const say = message => { $('studyMessage').textContent = message; };
   const make = (tag, className, content) => Object.assign(document.createElement(tag), { className, ...(content === undefined ? {} : { textContent: content }) });
   const passage = () => session?.passages[session.at];
+  /** Asking something comes before or after; only these two explain the passage itself. */
+  const explained = turns => turns.some(t => ['read', 'stuck'].includes(t.kind));
   const turnsHere = () => session.record.turns.filter(t => session.turnPlace(t) === session.at);
 
   // ---- Keeping the conversation
@@ -47,20 +50,53 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     session = null;
     render();
     try {
-      const [saved, pages, known] = await Promise.all([doc.load(key), doc.geometry(), doc.topics().catch(() => null)]);
+      const [saved, known] = await Promise.all([doc.load(key), doc.topics().catch(() => null)]);
       if (turn !== opening || key !== doc.key()) return;
-      const passages = findPassages(pages), record = readRecord(saved), places = new Map();
+      const record = readRecord(saved), near = pageOf(record.at), places = new Map();
+      let long = doc.pdf().numPages > AT_ONCE, pages = await (long ? doc.geometry(near - BEFORE, near + AFTER) : doc.geometry()), passages = findPassages(pages);
+      if (long && !passages.length) { long = false; passages = findPassages(pages = await doc.geometry(0, Infinity, pages)); } // Only references there, perhaps.
+      if (turn !== opening || key !== doc.key()) return;
       record.name = doc.title();
-      session = { key, passages, record, at: record.at ? placeOf(passages, record.at) : 0,
-        turnPlace(t) { if (!places.has(t.passage)) places.set(t.passage, placeOf(passages, t.passage)); return places.get(t.passage); } };
+      // An id says where its passage stands (page:item), so the order of the paper is known without a list of all passages.
+      session = { key, passages, record, whole: !long, at: record.at ? placeOf(passages, record.at) : 0, places,
+        turnPlace(t) {
+          if (!this.whole && !pages[pageOf(t.passage)]) return -1; // On a page that is still to be read.
+          if (!places.has(t.passage)) places.set(t.passage, placeOf(this.passages, t.passage));
+          return places.get(t.passage);
+        } };
       if (known) learnt = readTopics(known);
       const last = record.turns.at(-1);
       if (record.started && last && Date.now() - last.time > BREAK) session.recap = {};
       shareEvents(session);
       fillSections();
       render();
-      if (record.started) { if (shown) await doc.show(passage()); if (record.map) void findSpots(); else void makeMap(); }
+      const own = session;
+      if (long) void readRest(own, pages);
+      if (record.started) { if (shown) await doc.show(passage()); if (session !== own) return; if (record.map) void findSpots(); else void makeMap(); }
     } catch (error) { if (turn === opening) $('studyIntroText').textContent = `This paper could not be prepared: ${error.message || 'unknown problem'}.`; }
+  }
+  const pageOf = id => Number(id?.split(':')[0]) || 0;
+  /** A long PDF: the reader can begin while the other pages are read. Asking waits for them, because it needs the whole order. */
+  async function readRest(of, near) {
+    try {
+      const passages = findPassages(await doc.geometry(0, Infinity, near));
+      if (session !== of) return;
+      const { id } = passage() ?? {};
+      of.passages = passages;
+      of.whole = true;
+      of.places.clear();
+      of.at = id ? placeOf(passages, id) : 0;
+      fillSections();
+      render();
+      if (shown) doc.paint();
+      if (!of.record.started) return;
+      if (of.record.map) void findSpots(); else void makeMap();
+    } catch (error) {
+      if (session !== of) return;
+      of.failed = true;
+      reportError(error);
+      say('The rest of this PDF could not be read. Close it and open it again to ask questions.');
+    }
   }
   function close() {
     if (!shown) return;
@@ -111,7 +147,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     $('studyRest').hidden = view !== 'read';
     $('studyKnow').hidden = view !== 'know';
     $('studyControls').hidden = view !== 'settings';
-    $('studyFoot').hidden = view !== 'read' || !started || $('studyChoose').hidden;
+    $('studyFoot').hidden = view !== 'read' || !started;
   }
   /** One part that fails is reported and does not take the others, or the buttons, with it. */
   function safely(draw) {
@@ -126,15 +162,17 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     $('studyWho').hidden = !signedIn;
     $('studyIntro').hidden = started;
     if (!started) $('studyIntroText').textContent = ready
-      ? `Read this paper with a tutor: ${session.passages.length} short passages. You try each one first. Then ${signedIn ? tutor() : 'your tutor'} explains it, and you choose what to go deeper into. To begin, it reads the paper once.`
+      ? `Read this paper with a tutor${session.whole ? `: ${session.passages.length} short passages` : ', in short passages'}. You try each one first. Then ${signedIn ? tutor() : 'your tutor'} explains it, and you choose what to go deeper into. To begin, it reads the paper once.`
       : 'Finding the passages of this paper…';
     $('studyStart').hidden = !ready;
     $('studyStart').disabled = !signedIn;
     $('studyFlow').hidden = !started;
     if (!started) { $('studyWhere').textContent = ''; $('studyPrevious').disabled = $('studyNextPassage').disabled = true; return renderControls(); }
-    const { passages, at, record } = session, main = passages.filter(p => !p.appendix), turns = turnsHere();
-    $('studyWhere').textContent = here.appendix ? `Appendix passage ${at + 1 - main.length} of ${passages.length - main.length}` : `Passage ${at + 1} of ${main.length}`;
-    $('studyPrevious').disabled = !at;
+    const { passages, at, record, whole } = session, main = passages.filter(p => !p.appendix), turns = turnsHere();
+    $('studyWhere').textContent = !whole ? `Page ${here.page + 1} · ${session.failed ? 'not all pages read' : 'reading the other pages…'}` : here.appendix ? `Appendix passage ${at + 1 - main.length} of ${passages.length - main.length}` : `Passage ${at + 1} of ${main.length}`;
+    $('studyPrevious').disabled = $('studyBack').disabled = !at;
+    $('studyHere').disabled = !whole;
+    $('studyDone').hidden = !whole;
     $('studyNextPassage').disabled = at === passages.length - 1;
     $('studyDone').max = main.length;
     $('studyDone').value = main.filter(p => record.done.includes(p.id)).length;
@@ -147,12 +185,12 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
       $('studyTurns').replaceChildren(...turns.map(drawTurn));
       if (session.removed) $('studyTurns').insertBefore(drawRemoved(), $('studyTurns').children[session.removed.place] ?? null);
     }
-    const busy = running?.session === session, last = turns.at(-1), reading = !turns.length;
+    const busy = running?.session === session, last = turns.at(-1), reading = !explained(turns);
     const waiting = busy && running.at === at;
     $('studyDraftBox').hidden = !waiting;
     $('studyRead').hidden = !reading || waiting;
     $('studyLook').textContent = record.map?.look?.[here.id] || (here.caption ? 'What is this meant to show you, and does it?' : 'What is this passage claiming, and why should you believe it?');
-    $('studyChoose').hidden = reading || waiting;
+    $('studyChoose').hidden = !turns.length || waiting;
     // Choices from every explanation here stay until they are used.
     const used = new Set(turns.filter(t => ['topic', 'sentence'].includes(t.kind)).map(t => t.ask)), offered = new Map();
     for (const t of turns) for (const topic of t.topics) if (!used.has(topic.label)) offered.set(topic.label, topic);
@@ -183,10 +221,14 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     const predict = last?.predict && !session.skipped?.has(last.id) ? last.predict : null;
     $('studyPredict').hidden = !predict;
     $('studyPredictText').textContent = predict?.question || '';
-    $('studyNext').textContent = at === passages.length - 1 ? 'Finish' : 'Next passage →';
-    for (const button of panel.querySelectorAll('[data-asks]')) button.disabled = busy || !signedIn;
+    const ends = at === passages.length - 1;
+    $('studyNext').textContent = ends && whole ? 'Finish' : 'Next passage →';
+    $('studyNext').disabled = ends && !whole;
+    $('studyNext').classList.toggle('study-main', !reading);
+    $('studyNext').title = turns.length ? '' : 'Skip this passage for now. It is not counted as finished';
+    for (const button of panel.querySelectorAll('[data-asks]')) button.disabled = busy || !signedIn || !whole;
     for (const button of $('studyTurns').querySelectorAll('[data-edits]')) button.disabled = busy;
-    for (const button of $('studyTopics').children) button.disabled = busy || !signedIn;
+    for (const button of $('studyTopics').children) button.disabled = busy || !signedIn || !whole;
     renderControls();
     moved();
   }
@@ -312,7 +354,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   /** Looks ahead for sentences that may stop the reader. */
   async function findSpots() {
     const of = session;
-    if (!helping() || !shown || mapping || !of?.record.started) return;
+    if (!helping() || !shown || mapping || !of?.whole || !of.record.started) return;
     const { passages, record, at } = of, due = spotsDue({ passages, spots: record.spots, at });
     if (!due.length) return;
     const levels = adapting() ? [...levelsOf(learnt).values()].filter(k => k.value !== null).map(({ name, value }) => ({ name, value })).slice(0, 40) : [];
@@ -344,7 +386,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   const BREAK = 3 * 3600e3;
   function renderRecap() {
     const { record, passages, at, recap } = session, last = record.turns.at(-1);
-    $('studyRecap').hidden = !helping() || !recap || !last; // The last question may have been removed.
+    $('studyRecap').hidden = !helping() || !recap || !last || !session.whole; // The last question may have been removed.
     if ($('studyRecap').hidden) return;
     const hours = Math.round((Date.now() - last.time) / 3600e3), ago = hours < 36 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
     if (!recap.where) recap.where = `It has been ${ago}. You are at passage ${at + 1} of ${passages.length}${passage().section ? `, in “${passage().section}”` : ''}.`;
@@ -484,7 +526,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   }
   function next() {
     const { record, at, passages } = session, { id, appendix } = passage();
-    if (!record.done.includes(id)) record.done.push(id);
+    if (turnsHere().length && !record.done.includes(id)) record.done.push(id); // Skipped is not finished.
     if (at === passages.length - 1) { void keep(); render(); toast('That was the last passage.'); return; }
     if (!appendix && passages[at + 1].appendix) toast('That was the main paper. The appendix follows, if you want it.');
     void goTo(at + 1);
@@ -507,7 +549,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
   /** Reads the whole paper once: what it claims, its symbols, and which ideas each passage needs. */
   async function makeMap() {
     const of = session;
-    if (mapping || !of || of.record.map || !assistant.state().signedIn || !of.passages.some(p => p.text)) return;
+    if (mapping || !of?.whole || of.record.map || !assistant.state().signedIn || !of.passages.some(p => p.text)) return;
     const run = mapping = { controller: new AbortController() };
     const chosen = choice();
     let answer = '', failure = '';
@@ -552,7 +594,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     void takeNotes(of);
   }
   async function step(kind, { redo = null, as = '', wish = '', ask = redo?.ask ?? '', quote = redo?.quote ?? '', ...more } = {}) {
-    if (running || !session) return;
+    if (running || !session?.whole) return;
     if (redo?.kind === 'predict') more = { question: redo.question, expected: redo.expected, ...(redo.idea ? { idea: redo.idea } : {}), ...(redo.again ? { again: true } : {}) };
     const of = session, at = of.at, here = passage(), thought = redo ? redo.thought || '' : ['read', 'stuck'].includes(kind) ? $('studyThought').value.trim() : '';
     const run = running = { session: of, at, controller: new AbortController() }, { signal } = run.controller, draft = $('studyDraft'), { model, effort } = choice();
@@ -624,7 +666,7 @@ export function createStudy({ assistant, doc, toast, onLayout, onOpen }) {
     void makeMap();
     void goTo(session.at);
   };
-  $('studyPrevious').onclick = () => void goTo(session.at - 1);
+  $('studyPrevious').onclick = $('studyBack').onclick = () => void goTo(session.at - 1);
   $('studyNextPassage').onclick = () => void goTo(session.at + 1);
   $('studySection').onchange = e => void goTo(Number(e.target.value));
   $('studyHere').onclick = () => { const here = doc.here(); if (here) void goTo(passageAt(session.passages, here.page, here.item), false); };
