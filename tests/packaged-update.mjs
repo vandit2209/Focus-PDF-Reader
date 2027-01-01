@@ -11,8 +11,6 @@ import { createReplacer } from '../desktop/replace.mjs';
 import { createUpdates, REPOSITORY } from '../desktop/updates.mjs';
 
 const MOST = 25e6, id = 'io.github.vandit2209.margin', folder = resolve(process.argv[2] ?? 'release'), releases = `https://github.com/${REPOSITORY}/releases/`;
-const names = (await readdir(folder)).filter(name => /-mac\.(dmg|index|pieces)$/.test(name)), version = /^Margin-([\d.]+)-mac/.exec(names[0])?.[1];
-assert.equal(names.length, 3, `Expected three files in ${folder}`);
 const base = await realpath(await mkdtemp(join(tmpdir(), 'margin-update-')));
 try {
   const { assets } = await (await fetch(`${releases}latest/download/latest.json`)).json(), published = assets.find(a => a.name.endsWith('-mac.dmg')), from = /^Margin-([\d.]+)-mac/.exec(published.name)[1];
@@ -25,6 +23,10 @@ try {
   execFileSync('hdiutil', ['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mounted, image], { stdio: 'ignore' });
   try { execFileSync('ditto', [join(mounted, 'Margin.app'), app]); } finally { execFileSync('hdiutil', ['detach', '-force', mounted], { stdio: 'ignore' }); }
 
+  // They may still be being made; tests/packaged-mac.sh says when they are complete.
+  for (let i = 0; i < 240 && !(await readdir(folder)).includes('packed'); i++) await new Promise(done => setTimeout(done, 500));
+  const names = (await readdir(folder)).filter(name => /-mac\.(dmg|index|pieces)$/.test(name)), version = /^Margin-([\d.]+)-mac/.exec(names[0])?.[1];
+  assert.equal(names.length, 3, `Expected three files in ${folder}`);
   const files = await Promise.all(names.map(async name => ({ name, size: (await stat(join(folder, name))).size, digest: `sha256:${createHash('sha256').update(await readFile(join(folder, name))).digest('hex')}` })));
   let loaded = 0;
   const serve = async (address, { headers = {} } = {}) => {

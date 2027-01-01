@@ -115,7 +115,7 @@ test('Claude means the window used last, and does not write into another paper',
   expect((await extension.use('reading_place')).text).toContain('switched off');
   expect(errors).toEqual([]);
 }));
-test('the app connects to Claude too, and again after a restart', async () => {
+test('the app connects to Claude too, and again after a restart', { tag: '@mac' }, async () => {
   let margin = await startApp();
   const { folder, data } = margin, extension = startExtension(data);
   try {

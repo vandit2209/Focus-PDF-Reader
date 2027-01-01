@@ -2,7 +2,8 @@
  * equations inside it. A PDF only stores pieces of text and where they are, so lines,
  * columns, headings and paragraphs are worked out from positions and sizes.
  * A page is { width, height, items: [{ str, x, y, size, w, font, turned }] } with y upwards,
- * and items in the order PDF.js gives them; passages point back to those items. */
+ * and items in the order PDF.js gives them; passages point back to those items.
+ * A page that has not been read yet is null. Passages on the others are found all the same. */
 const HEADING = /^(?:(?:[A-Z]|\d{1,2})(?:\.\d{1,2}){0,3}\.?|[IVX]{1,5}\.)\s+\p{Lu}/u;
 const NAMED = /^(?:abstract|introduction|background|preliminaries|related work|conclusions?|discussion|acknowledge?ments?|references|bibliography|appendix|appendices|supplementary material)\b[\s.:]*$/i;
 const CAPTION = /^(?:figure|fig\.|table|algorithm)\s*\d+\s*[:.]?/i;
@@ -43,7 +44,7 @@ function tally(values) {
 const looksMath = line => { const letters = wordsIn(line.text); return letters < 3 || letters * 4 < line.text.replace(/\s/g, '').length / 3; };
 
 export function findPassages(pages) {
-  const all = pages.map(linesOf), flat = all.flat();
+  const all = pages.map((page, i) => page ? linesOf(page, i) : []), flat = all.flat();
   if (wordsIn(flat.map(l => l.text).join(' ')) < 20)
     return pages.map((_, page) => ({ id: `${page}:0`, page, section: '', text: '', parts: [], visual: true })); // Scanned: one page at a time.
   const size = tally(flat.map(l => [Math.round(l.size * 2) / 2, l.text.length])), font = tally(flat.filter(l => Math.abs(l.size - size) < .3).map(l => [l.font, l.text.length]));

@@ -76,7 +76,22 @@ export function conceptsAt({ passages, map, at }) {
   const { id, text } = passages[at], all = (map?.concepts || []).map(c => ({ c, named: Boolean(namedIn(text, c.name)) }));
   return all.filter(({ c, named }) => named || c.used.includes(id) || c.at === id).sort((a, b) => b.named - a.named).map(({ c }) => c).slice(0, 12);
 }
-export const RECENT = 5; // Turns sent word for word; older ones as notes, or by name until those are written.
+export const RECENT = 5; // Turns sent word for word; others as notes, or by name until those are written.
+/** The turns sent word for word about passage `at`: the thread that leads to it, in the order of the paper
+ * and ending with those on `at` itself. The reader may skip passages and come back, so nearness in the paper
+ * decides and not the time. What was discussed further on would break the thread, so it is left to
+ * contextFor(); only when it was the very last turn does it go along, in front.
+ * Read from start to end, these are simply the last ones. */
+export function toldInFull({ passages, turns, at }) {
+  const places = placesOf(passages, turns), last = turns.length - 1, far = i => i === last ? -1 : at - places[i];
+  const thread = turns.map((_, i) => i).filter(i => places[i] <= at).sort((a, b) => far(a) - far(b) || b - a).slice(0, RECENT).sort((a, b) => places[a] - places[b] || a - b);
+  return (places[last] > at ? [last, ...thread] : thread).map(i => turns[i]);
+}
+const shorten = (value, most = 300) => value.length > most ? `${value.slice(0, most).replace(/\s+\S*$/, '')} …` : value;
+function placesOf(passages, turns) {
+  const known = new Map(passages.map((p, i) => [p.id, i]));
+  return turns.map(({ passage: id }) => { if (!known.has(id)) known.set(id, placeOf(passages, id)); return known.get(id); });
+}
 /** Everything ChatGPT is told about passage `at`, besides the question itself. */
 export function contextFor({ passages, turns, notes = [], map, at }) {
   const passage = passages[at], place = new Map(passages.map((p, i) => [p.id, i]));
@@ -88,16 +103,26 @@ export function contextFor({ passages, turns, notes = [], map, at }) {
   for (const [, kind, n] of passage.text.matchAll(/\b(theorem|lemma|definition|assumption|proposition|corollary)\s+(\d+(?:\.\d+)*)/gi))
     link(passages.findIndex(p => new RegExp(`(?:^|\\n)${kind}\\s+${n.replaceAll('.', '\\.')}\\b`, 'i').test(p.text)));
   for (const concept of concepts) link(place.get(concept.at));
-  const told = turns.slice(0, -RECENT), ids = new Set(told.map(t => t.id)), fits = notes.filter(n => n.turns.every(id => ids.has(id)));
-  const noted = new Set(fits.flatMap(n => n.turns)), older = told.filter(t => !noted.has(t.id)), sections = [...new Set(passages.filter(p => !p.appendix).map(p => p.section).filter(Boolean))];
+  // Everything told is in the order of the paper, also when it was discussed in another.
+  const places = placesOf(passages, turns), where = new Map(turns.map((t, i) => [t, places[i]])), byId = new Map(turns.map(t => [t.id, t]));
+  const full = toldInFull({ passages, turns, at }), told = new Set(full), first = n => Math.min(...n.turns.map(id => where.get(byId.get(id))));
+  const fits = notes.filter(n => n.turns.every(id => byId.has(id)) && n.turns.some(id => !told.has(byId.get(id)))).sort((a, b) => first(a) - first(b));
+  const noted = new Set(fits.flatMap(n => n.turns)), later = t => where.get(t) > at, inOrder = (a, b) => where.get(a) - where.get(b), said = t => saidByReader(t) + (t.wish ? ` (I asked for it this way: ${t.wish})` : '');
+  // Discussed further on: the nearest few, shortened. The last turn stays whole, as the reader may come back because of it.
+  const brief = new Set(turns.filter(t => later(t) && !told.has(t) && !noted.has(t.id)).sort(inOrder).slice(0, RECENT));
+  const ahead = turns.filter(t => brief.has(t) || later(t) && told.has(t)).sort(inOrder);
+  const older = turns.filter(t => !told.has(t) && !brief.has(t) && !noted.has(t.id)).slice(-60).sort(inOrder);
+  const sections = [...new Set(passages.filter(p => !p.appendix).map(p => p.section).filter(Boolean))];
   return {
     passage: passage.text, page: passage.page + 1, section: passage.section, sections,
     before: at && !passages[at - 1].caption ? passages[at - 1].text.slice(-1200) : '',
+    skipped: at > 0 && !places.includes(at - 1),
     linked: [...linked].map(i => ({ page: passages[i].page + 1, text: passages[i].text.slice(0, 1500) })),
     map: map ? { gist: map.gist, concepts, symbols: map.symbols.slice(0, 20) } : null,
-    turns: turns.slice(-RECENT).map(t => ({ ask: saidByReader(t) + (t.wish ? ` (I asked for it this way: ${t.wish})` : ''), answer: t.text })),
+    ahead: ahead.map(t => ({ page: passages[where.get(t)].page + 1, latest: told.has(t), ...(told.has(t) ? { ask: said(t), answer: t.text } : { ask: shorten(saidByReader(t)), answer: shorten(t.text) }) })),
+    turns: full.filter(t => !later(t)).map(t => ({ ...(where.get(t) === at ? {} : { page: passages[where.get(t)].page + 1, latest: t === turns.at(-1) }), ask: said(t), answer: t.text })),
     notes: fits.map(n => n.text),
-    covered: [...new Set(older.slice(-60).map(t => ['read', 'stuck'].includes(t.kind) ? `Passage on page ${(passages[place.get(t.passage)]?.page ?? 0) + 1}: ${(passages[place.get(t.passage)]?.text || '').slice(0, 90)}` : t.ask.slice(0, 160)))],
+    covered: [...new Set(older.map(t => ['read', 'stuck'].includes(t.kind) ? `Passage on page ${passages[where.get(t)].page + 1}: ${passages[where.get(t)].text.slice(0, 90)}` : t.ask.slice(0, 160)))],
   };
 }
 const LOOKED = 2; // Raised when tricky sentences are chosen in another way, so that they are looked for again.

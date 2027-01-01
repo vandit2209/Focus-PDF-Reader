@@ -25,7 +25,7 @@ import { createStudy } from "./study-panel.js";
 import { measure } from "./passages.js";
 import { plainText } from "./rich-text.js";
 import { createShortcuts, label as comboLabel, normalize as normalizeCombo } from "./shortcuts.js";
-import { buildIndex, findAll, matchParts, snippet, normalizeQuery } from "./search.js";
+import { buildIndex, findAll, findQuote, matchParts, snippet, normalizeQuery } from "./search.js";
 pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.mjs";
 const $ = (id) => document.getElementById(id);
 const settings = createSettings();
@@ -917,14 +917,15 @@ function paintStudy() {
   if (!Array.isArray(studyQuote)) return; // None, or still being looked up.
   for (const run of passageRuns(passage, held(studyQuote))) drawRange(...run, 'passage-quote');
 }
-/** Where words of a passage stand on its pages; empty when they are not found. */
-async function findInPassage(passage, words) {
-  for (const page of new Set(passage.parts.map(p => p.page))) {
-    const { index } = await pageIndex(page).catch(() => ({}));
-    const hit = index && findAll(index, words, 1)[0];
-    if (hit) return matchParts(index, hit).map(part => ({ page, ...part }));
+/** Where words of a passage, or the whole sentence they open, stand on its pages; empty when they are not found. */
+async function findInPassage(passage, words, sentence = false) {
+  const items = [], places = [];
+  for (const { page, from, to } of passage.parts) {
+    const own = (await pageIndex(page).catch(() => null))?.items.slice(from, to + 1) ?? [];
+    // A part ends with a line, also where the PDF does not say so.
+    own.forEach((item, i) => { items.push(i === own.length - 1 ? { ...item, hasEOL: true } : item); places.push({ page, item: from + i }); });
   }
-  return [];
+  return findQuote(items, words, sentence).map(({ item, start, end }) => ({ ...places[item], start, end }));
 }
 const study = createStudy({ assistant, toast,
   onOpen: () => ask.close(),
@@ -942,12 +943,14 @@ const study = createStudy({ assistant, toast,
     topics: async () => { await libraryReady; return library.getTopics(); },
     addTopics: update => library.addTopics(update),
     save: (key, text) => library.putStudy(stateId(key), text),
-    async geometry() {
-      const { generation, pdf } = state, pages = [];
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const page = await pdf.getPage(i), { width, height } = page.getViewport({ scale: 1, rotation: 0 });
+    /** Where the text stands on pages `from` to `to`; null for other pages, unless they are in `known`. */
+    async geometry(from = 0, to = Infinity, known = []) {
+      const { generation, pdf } = state, pages = Array.from({ length: pdf.numPages }, (_, i) => known[i] ?? null);
+      for (let i = Math.max(0, from); i <= Math.min(to, pages.length - 1); i++) {
+        if (pages[i]) continue;
+        const page = await pdf.getPage(i + 1), { width, height } = page.getViewport({ scale: 1, rotation: 0 });
         if (generation !== state.generation) throw Error('Document changed');
-        pages.push({ width, height, items: measure((await page.getTextContent()).items) });
+        pages[i] = { width, height, items: measure((await page.getTextContent()).items) };
       }
       return pages;
     },
@@ -983,7 +986,7 @@ const study = createStudy({ assistant, toast,
       const had = studyQuote, wanted = words && {};
       studyQuote = wanted;
       if (wanted) {
-        const found = await findInPassage(passage, words);
+        const found = await findInPassage(passage, words, true);
         if (studyQuote !== wanted) return;
         studyQuote = found.length ? found : null;
       }
@@ -2810,7 +2813,8 @@ async function leave(kept) {
   kept();
   const saved = async () => { while (state.saving) await new Promise(done => setTimeout(done, 50)); };
   await saved();
-  if (state.dirty && canAutosave()) { await saveToPDF(true); await saved(); await keep(); }
+  if (state.dirty && canAutosave()) { await saveToPDF(true); await saved(); }
+  await keep(); // Also after a save that was under way already: these marks are in the PDF now.
 }
 /** Close the document and show the welcome page. */
 async function goHome() {

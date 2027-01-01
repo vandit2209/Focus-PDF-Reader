@@ -55,6 +55,7 @@ mac:
     NSBluetoothPeripheralUsageDescription: null
 dmg:
   title: Margin ${version}
+  format: ULFO # Smaller, and quicker to make and to open.
   writeUpdateInfo: false
   contents: [{ x: 150, y: 190 }, { x: 390, y: 190, type: link, path: /Applications }]
 

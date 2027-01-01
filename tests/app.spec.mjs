@@ -229,6 +229,22 @@ test('uninstalling removes Margin’s folder and nothing else, and warns about m
   expect((await readFile(signed)).equals(untouched)).toBe(true);
 });
 
+test('uninstalling while a mark is being saved does not call it lost', async ({ margin }) => {
+  const { page } = margin, path = await margin.write('Kept.pdf');
+  await margin.open(path);
+  await mark(page);
+  await page.locator('#settingsButton').click();
+  await page.locator('#settingsUninstallTab').click();
+  // Pressed at the very moment the file is being written.
+  await page.evaluate(() => new Promise(done => {
+    const label = document.querySelector('#saveLabel');
+    new MutationObserver((_, watcher) => { if (!label.textContent.startsWith('Saving')) return; watcher.disconnect(); document.querySelector('#uninstallButton').click(); done(); }).observe(label, { childList: true, characterData: true, subtree: true });
+  }));
+  await expect.poll(() => margin.seen('asked')).toHaveLength(1);
+  expect((await margin.seen('asked'))[0].detail).not.toContain('Kept.pdf');
+  expect(await kinds(path)).toEqual(['Highlight']);
+});
+
 test('a new version is announced once, can wait, and the choice to look for it is kept', async ({ margin }) => {
   const { page } = margin, news = state => margin.app.evaluate(({ BrowserWindow }, state) => BrowserWindow.getAllWindows()[0].webContents.send('margin:updates', { current: '1.1.1', latest: '9.9.0', progress: 0, auto: true, own: false, message: '', ...state }), state);
   await expect(page.locator('#updateNotice')).toBeHidden();

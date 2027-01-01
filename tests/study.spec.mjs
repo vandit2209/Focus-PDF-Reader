@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { createLibrary } from '../scripts/library.mjs';
 import { createServer } from '../scripts/server.mjs';
 import { createChatGPT } from '../scripts/chatgpt.mjs';
@@ -55,7 +56,7 @@ test('study a paper: try, explain, go deeper, predict, move on, and come back la
   await page.locator('#studyButton').click();
   await expect(page.locator('#studyStart')).toBeDisabled(); // Not signed in.
   await page.locator('#studyContinue').click();
-  await page.locator('#aiAccounts button').first().click();
+  await approve({ page, context });
   await page.getByRole('button', { name: 'Got it' }).click();
   await page.locator('#closeSettings').click();
   await expect(page.locator('#studyModel option')).toHaveText(['Big model', 'Small model']);
@@ -235,12 +236,21 @@ test('study a paper: try, explain, go deeper, predict, move on, and come back la
   await shot('4-phone');
   expect(errors).toEqual([]);
 }));
+/** Signs in and closes the tab that was for it, as a person would. Behind an open tab, Chrome may
+ *  draw Margin only once a second, and every click takes two. */
+async function approve({ page, context }) {
+  const opened = context.waitForEvent('page');
+  await page.locator('#aiAccounts button').first().click();
+  const tab = await opened;
+  await expect(tab.locator('body')).toContainText('You are signed in');
+  await tab.close();
+}
 const signIn = async ({ page, context, fake, openPaper }) => {
   await context.route('https://auth.openai.com/**', route => route.fulfill({ status: 302, headers: { location: fake.approve(route.request().url()) } }));
   await openPaper();
   await page.locator('#studyButton').click();
   await page.locator('#studyContinue').click();
-  await page.locator('#aiAccounts button').first().click();
+  await approve({ page, context });
   await page.getByRole('button', { name: 'Got it' }).click();
   await page.locator('#closeSettings').click();
   await page.locator('#studyStart').click();
@@ -354,6 +364,14 @@ test('tricky sentences are marked, and the reader is caught up after a break', (
   await expect(page.locator('#studySpotList button')).toHaveText(['What is transduction?']);
   await expect(page.locator('.mark.passage-spot').first()).toBeAttached();
   await shot('10-spots');
+  // Pointing at the question shows its whole sentence, not only the words that were quoted.
+  const area = name => page.locator(`.mark.${name}`).evaluateAll(all => all.reduce((sum, m) => sum + m.getBoundingClientRect().width, 0));
+  await page.locator('#studySpotList button').hover();
+  await expect(page.locator('.mark.passage-quote').first()).toBeAttached();
+  expect(await area('passage-quote')).toBeGreaterThan(await area('passage-spot') * 2);
+  await shot('15-whole-sentence');
+  await page.locator('#studyLook').hover();
+  await expect(page.locator('.mark.passage-quote')).toHaveCount(0);
   expect(looked.length).toBe(1);
   await tab(page, 'Settings');
   await page.locator('#studyHelp').uncheck();
@@ -446,49 +464,103 @@ test('an answer that hangs on in a closed paper does not block the next one', ({
   await expect(page.locator('.study-turn')).toHaveCount(0);
   expect(errors).toEqual([]);
 }));
-test('no order of clicks breaks Study mode', ({ page, context }) => studying({ page, context }, async ({ dataDir, fake, errors, reply, openPaper }) => {
-  test.setTimeout(120e3);
+// The same clicks each time: a failure can be repeated with its seed.
+for (const seed of (process.env.STUDY_SEEDS || '1,2,3,4,5,6').split(',').map(Number)) test(`no order of clicks breaks Study mode (${seed})`, ({ page, context }) => studying({ page, context }, async ({ dataDir, fake, errors, reply, openPaper }) => {
   reply.block = { topics: [{ label: 'One', quote: '' }, { label: 'Two', quote: '' }], predict: { question: 'What if?', answer: 'So.' } };
   await signIn({ page, context, fake, openPaper });
   await page.locator('#studyIRead').click();
   await expect(page.locator('.study-turn')).toHaveCount(1);
   await later(dataDir, 5);
-  const [name] = await readdir(join(dataDir, 'study')), start = await readFile(join(dataDir, 'study', name), 'utf8');
-  // The same clicks each time: a failure can be repeated with its seed.
-  for (const seed of (process.env.STUDY_SEEDS || '1,2,3,4,5,6').split(',').map(Number)) {
-    // Each round comes back after a break to a paper with one question.
-    await page.evaluate(() => { for (const key of ['margin:study-help', 'margin:study-adapt', 'margin:study-skill']) localStorage.removeItem(key); });
-    await page.goto('about:blank');
-    await writeFile(join(dataDir, 'study', name), start);
-    await openPaper();
-    await page.locator('#studyButton').click();
-    await expect(page.locator('#studyRecap')).toBeVisible();
-    const done = await page.evaluate(async seed => {
-      const next = () => (seed = seed * 48271 % 2147483647) / 2147483647, done = [];
-      for (let i = 0; i < 60; i++) {
-        const open = document.querySelector('dialog[open]') ?? document.querySelector('#studyPanel');
-        const all = [...open.querySelectorAll('button, input[type=checkbox], input[type=range]')].filter(b => !b.disabled && b.checkVisibility() && !['studyClose'].includes(b.id));
-        if (!all.length) break;
-        // What changes the conversation is chosen more often than its many small buttons.
-        const main = all.filter(b => /^(Remove|Undo|Previous version|Explain)$/.test(b.textContent)), from = main.length && next() < .25 ? main : all;
-        const one = from[Math.floor(next() * from.length)];
-        for (const box of open.querySelectorAll('textarea')) if (box.checkVisibility() && next() < .3) box.value = 'Some words';
-        done.push(one.id || one.textContent.slice(0, 30));
-        if (one.type === 'range') { one.value = 60; one.dispatchEvent(new Event('change')); } else one.click();
-        await new Promise(r => setTimeout(r, next() < .5 ? 0 : 60));
-      }
-      return done;
-    }, seed);
-    expect(errors, `seed ${seed}, after: ${done.slice(-8).join(' → ')}`).toEqual([]);
-    await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); });
-    // Still alive: it can go to another passage, and come to rest.
-    if (await page.locator('#studyStop').isVisible()) await page.locator('#studyStop').click({ timeout: 2000 }).catch(() => {});
-    await expect(page.locator('#studyDraftBox')).toBeHidden();
-    await tab(page, 'Read');
-    const where = await page.locator('#studyWhere').textContent();
-    await page.locator(await page.locator('#studyNextPassage').isEnabled() ? '#studyNextPassage' : '#studyPrevious').click();
-    await expect(page.locator('#studyWhere')).not.toHaveText(where);
+  // Back after a break, to a paper with one question.
+  await openPaper();
+  await page.locator('#studyButton').click();
+  await expect(page.locator('#studyRecap')).toBeVisible();
+  const done = await page.evaluate(async seed => {
+    const next = () => (seed = seed * 48271 % 2147483647) / 2147483647, done = [];
+    for (let i = 0; i < 60; i++) {
+      const open = document.querySelector('dialog[open]') ?? document.querySelector('#studyPanel');
+      const all = [...open.querySelectorAll('button, input[type=checkbox], input[type=range]')].filter(b => !b.disabled && b.checkVisibility() && !['studyClose'].includes(b.id));
+      if (!all.length) break;
+      // What changes the conversation is chosen more often than its many small buttons.
+      const main = all.filter(b => /^(Remove|Undo|Previous version|Explain)$/.test(b.textContent)), from = main.length && next() < .25 ? main : all;
+      const one = from[Math.floor(next() * from.length)];
+      for (const box of open.querySelectorAll('textarea')) if (box.checkVisibility() && next() < .3) box.value = 'Some words';
+      done.push(one.id || one.textContent.slice(0, 30));
+      if (one.type === 'range') { one.value = 60; one.dispatchEvent(new Event('change')); } else one.click();
+      await new Promise(r => setTimeout(r, next() < .5 ? 0 : 60));
+    }
+    return done;
+  }, seed);
+  expect(errors, `seed ${seed}, after: ${done.slice(-8).join(' → ')}`).toEqual([]);
+  await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); });
+  // Still alive: it can go to another passage, and come to rest.
+  if (await page.locator('#studyStop').isVisible()) await page.locator('#studyStop').click({ timeout: 2000 }).catch(() => {});
+  await expect(page.locator('#studyDraftBox')).toBeHidden();
+  await tab(page, 'Read');
+  const where = await page.locator('#studyWhere').textContent();
+  await page.locator(await page.locator('#studyNextPassage').isEnabled() ? '#studyNextPassage' : '#studyPrevious').click();
+  await expect(page.locator('#studyWhere')).not.toHaveText(where);
+}));
+/** A PDF with one passage on each page. */
+async function longPaper(pages) {
+  const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica);
+  for (let p = 1; p <= pages; p++) {
+    const sheet = pdf.addPage([612, 792]);
+    for (let i = 0; i < 9; i++) sheet.drawText(`${i ? 'and' : `Page${p} says that`} the learned value stays below its true value for every policy${i === 8 ? '.' : ''}`, { x: 72, y: 700 - i * 14, size: 11, font });
   }
+  return { name: 'long.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) };
+}
+test('passages can be skipped and discussed later, in a long PDF too', ({ page, context }) => studying({ page, context }, async ({ fake, errors, asked, openPaper, shot }) => {
+  const where = page.locator('#studyWhere'), turns = page.locator('.study-turn'), next = page.locator('#studyNext');
+  await signIn({ page, context, fake, openPaper });
+  await expect(page.locator('#studyRead')).toBeVisible();
+  // Nothing was explained, and the reader can go on, go back and ask.
+  await expect(page.locator('#studyBack')).toBeDisabled();
+  await shot('13-skip');
+  await next.click();
+  await next.click();
+  await expect(where).toContainText('Passage 3 of');
+  await expect(page.locator('#studyDone')).toHaveJSProperty('value', 0); // Skipped is not finished.
+  await page.locator('#studyAsk').fill('About three?');
+  await page.locator('#studySend').click();
+  await expect(turns).toHaveCount(1);
+  await expect(page.locator('#studyIRead')).toBeVisible(); // The passage itself can still be explained.
+  await shot('14-asked-first');
+  await page.locator('#studyBack').click();
+  await expect(where).toContainText('Passage 2 of');
+  await page.locator('#studyIRead').click();
+  await expect(turns).toHaveCount(1);
+  expect(asked.at(-1).text).toMatch(/a later passage[^]*About three\?/);
+  await expect(page.locator('#studyRead')).toBeHidden();
+
+  // A long PDF is read in two parts, which make one paper.
+  await page.locator('#fileInput').setInputFiles(await longPaper(60));
+  await expect(page.locator('#fileName')).toContainText('long');
+  await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
+  await page.locator('#studyButton').click();
+  await page.locator('#studyStart').click();
+  await expect(where).toHaveText('Passage 1 of 60');
+  await page.locator('#studySection').selectOption({ index: 0 });
+  for (let i = 0; i < 20; i++) await next.click();
+  await expect(where).toHaveText('Passage 21 of 60');
+  await page.locator('#studyIRead').click();
+  await expect(turns).toHaveCount(1);
+  expect(asked.at(-1).text).toContain('Page21 says');
+
+  // Opened again in the middle, it shows that place before all pages are read, and keeps it after.
+  await page.goto(page.url());
+  await page.locator('#fileInput').setInputFiles(await longPaper(60));
+  await expect(page.locator('.current-page[data-loaded=true]')).toBeVisible();
+  await page.evaluate(() => { const where = document.querySelector('#studyWhere'); window.places = []; new MutationObserver(() => window.places.push(where.textContent)).observe(where, { childList: true }); });
+  await page.locator('#studyButton').click();
+  await expect(where).toHaveText('Passage 21 of 60');
+  expect(await page.evaluate(() => window.places.filter(Boolean)[0])).toBe('Page 21 · reading the other pages…');
+  await expect(page.locator('#studyExcerpt')).toContainText('Page21 says');
+  await expect(turns).toHaveCount(1);
+  await page.locator('#studyBack').click();
+  await expect(turns).toHaveCount(0);
+  await expect(page.locator('#studyIRead')).toBeEnabled();
+  expect(errors).toEqual([]);
 }));
 test('the website has no Study mode', async ({ page }) => {
   await page.goto('http://127.0.0.1:4273');
@@ -554,9 +626,9 @@ test.describe('with Claude', () => {
     await openPaper();
     await page.keyboard.press('q'); await page.keyboard.press('q');
     await page.locator('#aiAccountsOpen').click();
-    await page.locator('#aiAccounts button').first().click();
+    await approve({ page, context });
     await page.getByRole('button', { name: 'Got it' }).click();
-  await page.locator('#closeSettings').click();
+    await page.locator('#closeSettings').click();
     // The question panel has the same menu, and everything around it follows the choice.
     await expect(page.locator('#aiModel option')).toHaveText(['Big model', 'Small model', 'Claude Sonnet 7', 'Claude Sonnet 5.6', 'Claude Sonnet 5.5', 'Claude Sonnet 5', 'Claude Opus 7.1', 'Claude Opus 5.6', 'Claude Opus 5', 'Claude Haiku 6.5', 'Claude Haiku 5.5', 'Claude Haiku 4.5']);
     await expect(page.locator('#aiAsk')).toHaveText('Ask AI');

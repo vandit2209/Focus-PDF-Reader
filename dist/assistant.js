@@ -7,7 +7,7 @@ import { stoppable } from './stoppable.js';
  * (scripts/chatgpt.mjs); without it, as on the website, this stays hidden. */
 export function createAssistant({ ready, claudeReady = Promise.resolve(null), context, toast, document: currentPdf, download, settings }) {
   const $ = id => document.getElementById(id);
-  let service = null, status = null, panel = null, running = null, poll = 0, modelsFor = null, models = [];
+  let service = null, status = null, panel = null, running = null, poll = 0, joining = false, modelsFor = null, models = [];
   const lastTokens = {};
   const remember = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -112,7 +112,9 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     clearTimeout(poll);
     if (status.pending) poll = setTimeout(() => refresh().catch(error => tell(error.message)), 1200);
     if (!status.signedIn || !status.planEnabled) { modelsFor = null; return; }
-    if (before?.pending && !status.pending && !status.error) {
+    // A quick sign-in may be over before it was ever seen as pending.
+    if ((before?.pending || joining) && !status.pending && !status.error) {
+      joining = false;
       tell('');
       if (!recall('margin:chatgpt-welcome')) { remember('margin:chatgpt-welcome', '1'); if (!document.querySelector('dialog[open]:not(#settingsDialog)')) $('aiWelcome').showModal(); }
     }
@@ -168,9 +170,10 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     if (tab) tab.opener = null;
     try {
       const { url } = await service.login(account);
+      joining = true;
       if (app) window.open(url, '_blank');
       else if (tab) tab.location.replace(url);
-      else { await service.cancel(); tell('The browser blocked the sign-in tab. Allow pop-ups for Margin and try again.'); }
+      else { joining = false; await service.cancel(); tell('The browser blocked the sign-in tab. Allow pop-ups for Margin and try again.'); }
       await refresh();
     } catch (error) { tab?.close(); tell(error.message); }
   }
@@ -409,7 +412,7 @@ export function createAssistant({ ready, claudeReady = Promise.resolve(null), co
     const width = 520, height = Math.min(760, screen.availHeight);
     window.open(e.currentTarget.href, '_blank', `popup,noopener,noreferrer,width=${width},height=${height},left=${Math.max(0, screenX + outerWidth - width)},top=${screenY + 60}`);
   };
-  $('aiCancel').onclick = () => service.cancel().then(refresh).catch(error => tell(error.message));
+  $('aiCancel').onclick = () => { joining = false; return service.cancel().then(refresh).catch(error => tell(error.message)); };
   $('aiSwitch').onclick = () => signIn();
   async function endSession(action) {
     try {
